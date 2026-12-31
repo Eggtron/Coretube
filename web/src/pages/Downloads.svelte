@@ -2,6 +2,7 @@
   import { del, get, post, type Job } from '../lib/api'
   import { app, attempt, refreshStatus } from '../lib/app.svelte'
   import { ago, now, platformName } from '../lib/format'
+  import TopActions from '../components/TopActions.svelte'
   import X from '@lucide/svelte/icons/x'
   import Rotate from '@lucide/svelte/icons/rotate-cw'
 
@@ -40,7 +41,7 @@
 {/snippet}
 
 <div class="page">
-  <div class="head"><h1>Downloads</h1></div>
+  <div class="head"><h1>Downloads</h1><TopActions /></div>
   <div class="stack">
     {#if loaded && !jobs.length}<p class="empty">Keine Downloads.</p>{/if}
     {#if active.length}<h2>Aktiv ({Math.max(active.length, app.status.active)})</h2><div class="list">{#each active as j (j.id)}{@render row(j)}{/each}</div>{/if}

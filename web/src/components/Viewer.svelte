@@ -2,6 +2,7 @@
   import { post, type Media } from '../lib/api'
   import { attempt, forget } from '../lib/app.svelte'
   import Slide from './Slide.svelte'
+  import Veil from './Veil.svelte'
   import AlbumPicker from './AlbumPicker.svelte'
   import ArrowLeft from '@lucide/svelte/icons/arrow-left'
 
@@ -65,11 +66,13 @@
   {/each}
 </div>
 <button class="icon close" onclick={() => leave()} aria-label="Zurück"><ArrowLeft /></button>
+<div class="veil-switch"><Veil /></div>
 {#if picking !== null}<AlbumPicker ids={[picking]} onclose={() => (picking = null)} />{/if}
 
 <style>
   .viewer { position: fixed; inset: 0; z-index: 50; background: #000; color: #fff; overflow-y: auto; scroll-snap-type: y mandatory; overscroll-behavior: contain; scrollbar-width: none; outline: none; }
   .viewer::-webkit-scrollbar { display: none; }
   article { position: relative; height: 100%; scroll-snap-align: start; scroll-snap-stop: always; overflow: hidden; }
+  .veil-switch { position: fixed; z-index: 51; top: calc(var(--top) + 8px); right: 8px; color: #fff; background: rgb(0 0 0 / 0.4); border-radius: 50%; }
   .close { position: fixed; z-index: 51; top: calc(var(--top) + 8px); left: 8px; color: #fff; background: rgb(0 0 0 / 0.4); }
 </style>

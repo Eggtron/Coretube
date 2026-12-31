@@ -7,6 +7,7 @@ export const app = $state({
   version: '',
   defaultInterval: 60,
   path: location.pathname,
+  veiled: true, // media are blurred; on again whenever the app is opened
   adding: null as null | string, // text for the "add" sheet
   status: { active: 0, failed: 0, sub_errors: 0, latest: 0 },
   toasts: [] as { id: number; text: string; bad: boolean }[],
@@ -21,6 +22,19 @@ export async function loadState() {
   app.ready = true
   if (s.user) refreshStatus()
 }
+
+export function veil(on: boolean) {
+  app.veiled = on
+  document.documentElement.classList.toggle('veiled', on)
+}
+
+// An installed app often resumes instead of loading again.
+let hiddenAt = 0
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) hiddenAt = Date.now()
+  else if (hiddenAt && Date.now() - hiddenAt > 5 * 60_000) veil(true)
+})
+addEventListener('pageshow', (e) => { if (e.persisted) veil(true) })
 
 let timer: ReturnType<typeof setTimeout>
 /** Polls quickly while downloads run and slowly otherwise. */

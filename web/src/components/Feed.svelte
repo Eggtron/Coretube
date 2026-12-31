@@ -6,6 +6,8 @@
   import Avatar from './Avatar.svelte'
   import Sheet from './Sheet.svelte'
   import Viewer from './Viewer.svelte'
+  import TopActions from './TopActions.svelte'
+  import Veil from './Veil.svelte'
   import AlbumPicker from './AlbumPicker.svelte'
   import Search from '@lucide/svelte/icons/search'
   import Sliders from '@lucide/svelte/icons/sliders-horizontal'
@@ -144,6 +146,7 @@
     <button class="icon" onclick={() => { searching = !searching; if (!searching) f.q = '' }} aria-label="Suchen" aria-pressed={searching}><Search size={21} /></button>
     <button class="icon" onclick={() => { view = view === 'grid' ? 'list' : 'grid'; localStorage.setItem('view', view) }} aria-label={view === 'grid' ? 'Große Ansicht' : 'Rasteransicht'}>{#if view === 'grid'}<Rows size={21} />{:else}<Grid size={21} />{/if}</button>
     <button class="icon" onclick={() => (sorting = true)} aria-label="Sortieren und filtern"><Sliders size={21} color={filtered || f.sort !== 'downloaded' || f.dir !== 'desc' ? 'var(--accent)' : 'currentColor'} /></button>
+    {#if strip}<TopActions />{:else}<Veil />{/if}
   </div>
 
   {#if searching}
@@ -173,7 +176,7 @@
     {#each items as m, i (m.id)}
       <button class="tile" data-i={i} class:sel={picked.includes(m.id)} aria-label={m.title || 'Medium öffnen'} onpointerdown={() => down(m)} onpointerup={() => clearTimeout(press)} onpointercancel={() => clearTimeout(press)} onpointerleave={() => clearTimeout(press)} oncontextmenu={(e) => e.preventDefault()} onclick={() => click(i)}>
         <span class="pic" style:aspect-ratio={view === 'list' && m.width ? `${Math.max(0.8, m.width / m.height)}` : undefined}>
-          {#if m.has_thumb}<img src="/api/thumbs/{m.id}" alt="" loading="lazy" draggable="false" />{:else}<Music size={30} />{/if}
+          {#if m.has_thumb}<img class="veil" src="/api/thumbs/{m.id}" alt="" loading="lazy" draggable="false" />{:else}<Music size={30} />{/if}
           <span class="badge">{#if m.kind === 'gallery'}<Layers size={14} />{:else if m.kind === 'audio'}<Music size={14} />{/if}{#if m.duration && m.kind !== 'gallery'}{clock(m.duration)}{/if}</span>
           {#if m.favorite}<span class="fav"><Heart size={14} fill="currentColor" /></span>{/if}
           {#if picked.includes(m.id)}<span class="mark"><CheckCircle size={28} /></span>{/if}

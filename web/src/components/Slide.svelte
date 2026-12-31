@@ -1,7 +1,7 @@
 <script lang="ts">
   import { post, type Media } from '../lib/api'
   import { ago, clock, platformName } from '../lib/format'
-  import { attempt, go } from '../lib/app.svelte'
+  import { app, attempt, go } from '../lib/app.svelte'
   import Avatar from './Avatar.svelte'
   import Heart from '@lucide/svelte/icons/heart'
   import FolderPlus from '@lucide/svelte/icons/folder-plus'
@@ -92,16 +92,16 @@
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div class="stage" onclick={tap}>
   {#if visuals.length === 0}
-    <img class="cover" src={m.has_thumb ? `/api/thumbs/${m.id}` : '/icon.svg'} alt="" />
+    <img class="cover veil veil-full" src={m.has_thumb ? `/api/thumbs/${m.id}` : '/icon.svg'} alt="" />
   {:else}
     <div class="strip" onscroll={(e) => (cx = Math.round(e.currentTarget.scrollLeft / e.currentTarget.clientWidth))}>
       {#each visuals as f, i (f.id)}
         <div class="cell">
           {#if f.kind === 'image'}
-            <img src="/api/files/{f.id}" alt={m.title} loading={i === 0 ? 'eager' : 'lazy'} />
+            <img class="veil veil-full" src="/api/files/{f.id}" alt={m.title} loading={i === 0 ? 'eager' : 'lazy'} />
           {:else if i === cx}
             <!-- svelte-ignore a11y_media_has_caption -->
-            <video bind:this={video} src="/api/files/{f.id}" poster={m.has_thumb && i === 0 ? `/api/thumbs/${m.id}` : undefined} playsinline loop={m.duration < 120} preload={active ? 'auto' : 'metadata'} {...events}></video>
+            <video class="veil veil-full" bind:this={video} src="/api/files/{f.id}" poster={m.has_thumb && i === 0 ? `/api/thumbs/${m.id}` : undefined} playsinline loop={m.duration < 120} preload={active ? 'auto' : 'metadata'} {...events}></video>
           {/if}
         </div>
       {/each}
@@ -119,7 +119,7 @@
   <button onclick={favorite} aria-label="Favorit" aria-pressed={m.favorite}><Heart fill={m.favorite ? 'var(--accent)' : 'none'} color={m.favorite ? 'var(--accent)' : 'currentColor'} /></button>
   <button onclick={onalbum} aria-label="Zu Album"><FolderPlus /></button>
   <button onclick={save} aria-label="Auf das Gerät laden"><Download /></button>
-  {#if visuals[cx]?.kind === 'video'}<button onclick={fullscreen} aria-label="Vollbild"><Maximize /></button>{/if}
+  {#if visuals[cx]?.kind === 'video' && !app.veiled}<button onclick={fullscreen} aria-label="Vollbild"><Maximize /></button>{/if}
   {#if m.source_url}<a href={m.source_url} target="_blank" rel="noreferrer" aria-label="Original öffnen"><External /></a>{/if}
   <button onclick={ondelete} aria-label="Löschen"><Trash /></button>
 </div>

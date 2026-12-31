@@ -65,6 +65,7 @@ textarea { resize: vertical; font-size: 0.85rem; }
 .page.full { max-width: 1500px; }
 .head { display: flex; align-items: center; gap: 4px; min-height: 48px; }
 .head h1 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 400px) { .head { gap: 0; } .head h1 { font-size: 1.2rem; } }
 .stack { display: grid; gap: 14px; }
 .stack > * { min-width: 0; }
 .row { display: flex; align-items: center; gap: 10px; }
@@ -98,3 +99,8 @@ textarea { resize: vertical; font-size: 0.85rem; }
 .spin { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { * { animation-duration: 0.01ms !important; transition: none !important; scroll-behavior: auto !important; } }
+
+/* NSFW switch: index.html starts with the class, so nothing shows before it. */
+.veiled .veil { filter: blur(28px); }
+.veiled .veil.veil-full { filter: blur(48px); }
+.veiled .veil.veil-tiny { filter: blur(9px); clip-path: circle(50%); }

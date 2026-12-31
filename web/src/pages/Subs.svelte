@@ -3,6 +3,7 @@
   import { app, attempt, feeds, refreshStatus } from '../lib/app.svelte'
   import { ago, interval, media, platformName } from '../lib/format'
   import Avatar from '../components/Avatar.svelte'
+  import TopActions from '../components/TopActions.svelte'
   import Sheet from '../components/Sheet.svelte'
   import UploadSheet from '../components/UploadSheet.svelte'
   import OptionFields from '../components/OptionFields.svelte'
@@ -76,6 +77,7 @@
       <button class="icon" onclick={() => { selecting = !selecting; picked = [] }} aria-label="Mehrere auswählen" aria-pressed={selecting}><ListChecks size={22} color={selecting ? 'var(--accent)' : 'currentColor'} /></button>
       <button class="icon" onclick={() => check(selecting ? picked : [])} disabled={selecting && !picked.length} aria-label="Alle jetzt prüfen"><Refresh size={21} class={checking ? 'spin' : ''} /></button>
     {/if}
+    <TopActions />
   </div>
   <div class="stack">
     {#if subs.length > 6}<input type="search" placeholder="Abos durchsuchen" aria-label="Abos durchsuchen" bind:value={q} />{/if}

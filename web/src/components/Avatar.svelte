@@ -4,7 +4,7 @@
 </script>
 
 {#if has && id}
-  <img src="/api/avatars/{id}" alt="" width={size} height={size} loading="lazy" style:width="{size}px" style:height="{size}px" />
+  <img class="veil veil-tiny" src="/api/avatars/{id}" alt="" width={size} height={size} loading="lazy" style:width="{size}px" style:height="{size}px" />
 {:else}
   <span style:width="{size}px" style:height="{size}px" style:font-size="{size * 0.42}px" aria-hidden="true">{letter}</span>
 {/if}

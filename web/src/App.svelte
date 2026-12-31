@@ -13,6 +13,7 @@
   import Album from '@lucide/svelte/icons/images'
   import Plus from '@lucide/svelte/icons/plus'
   import Users from '@lucide/svelte/icons/users'
+  import Gear from '@lucide/svelte/icons/settings'
   import Down from '@lucide/svelte/icons/arrow-down-to-line'
 
   setUnauthorized(() => (app.user = null))
@@ -63,6 +64,7 @@
         <button class="add" onclick={() => (app.adding = '')} aria-label="Link hinzufügen"><n.icon size={26} /></button>
       {/if}
     {/each}
+    <a class="gear" href="/settings" class:on={current === '/settings'} aria-current={current === '/settings' ? 'page' : undefined}><Gear size={23} />Einstellungen</a>
   </nav>
   {#if app.adding !== null}<AddSheet onclose={() => (app.adding = null)} />{/if}
 {/if}
@@ -78,6 +80,7 @@
   main { padding-bottom: calc(var(--nav) + var(--bottom)); min-height: 100dvh; }
   nav { position: fixed; z-index: 20; left: 0; right: 0; bottom: 0; height: calc(var(--nav) + var(--bottom)); padding-bottom: var(--bottom); display: grid; grid-template-columns: repeat(5, 1fr); background: var(--surface); border-top: 1px solid var(--line); }
   nav a { display: grid; justify-items: center; align-content: center; gap: 2px; font-size: 0.68rem; font-weight: 550; text-decoration: none; color: var(--muted); }
+  nav .gear { display: none; }
   nav a.on { color: var(--text); }
   .ico { position: relative; display: grid; }
   .ico i { position: absolute; left: 13px; top: -6px; min-width: 17px; height: 17px; border-radius: 9px; padding: 0 4px; background: var(--accent); color: var(--on-accent); font: 700 0.66rem/17px system-ui; text-align: center; }
@@ -90,5 +93,6 @@
   @media (min-width: 900px) {
     main { padding: 0 0 0 84px; }
     nav { top: 0; right: auto; width: 84px; height: auto; border-top: 0; border-right: 1px solid var(--line); grid-template-columns: 1fr; grid-auto-rows: 72px; align-content: center; }
+    nav .gear { display: grid; position: absolute; inset: auto 0 10px; height: 72px; }
   }
 </style>

@@ -2,6 +2,7 @@
   import { del, get, post, put, type Album } from '../lib/api'
   import { attempt } from '../lib/app.svelte'
   import { media } from '../lib/format'
+  import TopActions from '../components/TopActions.svelte'
   import Sheet from '../components/Sheet.svelte'
   import Plus from '@lucide/svelte/icons/plus'
   import More from '@lucide/svelte/icons/ellipsis-vertical'
@@ -28,7 +29,7 @@
   <div class="album">
     <a {href}>
       <span class="covers" class:one={a.covers.length < 4}>
-        {#each a.covers.slice(0, a.covers.length < 4 ? 1 : 4) as c}<img src="/api/thumbs/{c}" alt="" loading="lazy" />{/each}
+        {#each a.covers.slice(0, a.covers.length < 4 ? 1 : 4) as c}<img class="veil" src="/api/thumbs/{c}" alt="" loading="lazy" />{/each}
         {#if fav}<span class="heart"><Heart size={20} fill="currentColor" /></span>{/if}
       </span>
       <b class="cut">{a.name}</b><span class="small muted">{media(a.count)}</span>
@@ -38,7 +39,7 @@
 {/snippet}
 
 <div class="page full">
-  <div class="head"><h1>Alben</h1><button class="icon" onclick={() => (editing = { id: 0, name: '' })} aria-label="Neues Album"><Plus /></button></div>
+  <div class="head"><h1>Alben</h1><button class="icon" onclick={() => (editing = { id: 0, name: '' })} aria-label="Neues Album"><Plus /></button><TopActions /></div>
   {#if data}
     <div class="albums">
       {@render card(data.favorites, '/favorites', true)}
