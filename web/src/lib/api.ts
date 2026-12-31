@@ -37,7 +37,7 @@ export interface Media {
   id: number; platform: Platform; kind: 'video' | 'image' | 'gallery' | 'audio'; title: string; description: string; source_url: string
   duration: number; width: number; height: number; size: number; has_thumb: boolean; published_at: number; downloaded_at: number
   favorite: boolean; creator: Creator | null; files: MediaFile[]
-  brightness: number; contrast: number
+  brightness: number; contrast: number; sharpness: number; clarity: number
   snapshots: number // taken from this video
   snap_at: number | null // set on snapshots
   parent: { id: number; title: string; has_thumb: boolean } | null

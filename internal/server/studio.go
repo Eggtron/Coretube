@@ -47,14 +47,16 @@ func (s *Server) frames(w http.ResponseWriter, r *http.Request, u *User) (any, e
 
 // putLook stores how bright a video is shown.
 func (s *Server) putLook(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
-	in, err := body[struct{ Brightness, Contrast float64 }](r)
+	in, err := body[struct{ Brightness, Contrast, Sharpness, Clarity float64 }](r)
 	if err != nil {
 		return nil, err
 	}
-	if !(in.Brightness >= 0.2 && in.Brightness <= 5 && in.Contrast >= 0.2 && in.Contrast <= 3) {
+	if !(in.Brightness >= 0.2 && in.Brightness <= 5 && in.Contrast >= 0.2 && in.Contrast <= 3 &&
+		in.Sharpness >= 0 && in.Sharpness <= 1 && in.Clarity >= 0 && in.Clarity <= 1) {
 		return nil, bad("Ungültige Werte")
 	}
-	res, err := s.St.Exec("UPDATE media SET brightness=?,contrast=? WHERE id=? AND user_id=?", in.Brightness, in.Contrast, pathID(r), u.ID)
+	res, err := s.St.Exec("UPDATE media SET brightness=?,contrast=?,sharpness=?,clarity=? WHERE id=? AND user_id=?",
+		in.Brightness, in.Contrast, in.Sharpness, in.Clarity, pathID(r), u.ID)
 	if err != nil {
 		return nil, err
 	}

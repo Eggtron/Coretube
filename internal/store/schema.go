@@ -179,4 +179,7 @@ CREATE INDEX album_items_media ON album_items(media_id);
 	`CREATE TABLE last_ids(name TEXT PRIMARY KEY, id INTEGER NOT NULL) WITHOUT ROWID;
 	INSERT INTO last_ids SELECT 'media',coalesce(max(id),0) FROM media;
 	INSERT INTO last_ids SELECT 'media_files',coalesce(max(id),0) FROM media_files`,
+	// How much the single frame view sharpens a video, from 0 to 1.
+	`ALTER TABLE media ADD COLUMN sharpness REAL NOT NULL DEFAULT 0;
+	ALTER TABLE media ADD COLUMN clarity REAL NOT NULL DEFAULT 0`,
 }

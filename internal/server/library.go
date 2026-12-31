@@ -51,6 +51,8 @@ type media struct {
 	Files        []file      `json:"files"`
 	Brightness   float64     `json:"brightness"`
 	Contrast     float64     `json:"contrast"`
+	Sharpness    float64     `json:"sharpness"`
+	Clarity      float64     `json:"clarity"`
 	Snapshots    int         `json:"snapshots"` // taken from this video
 	SnapAt       *float64    `json:"snap_at"`   // set on snapshots
 	Parent       *parentRef  `json:"parent"`
@@ -117,7 +119,7 @@ func (s *Server) listMedia(w http.ResponseWriter, r *http.Request, u *User) (any
 	const limit = 45
 	rows, err := s.St.Query(fmt.Sprintf(`SELECT m.id,m.platform,m.kind,m.title,m.description,m.source_url,m.duration,m.width,m.height,m.size,
 		m.has_thumb,m.published_at,m.downloaded_at,m.favorite,c.id,c.platform,c.handle,c.name,c.url,c.avatar_at>0,
-		m.brightness,m.contrast,(SELECT count(*) FROM media x WHERE x.parent_id=m.id),m.snap_at,p.id,p.title,p.has_thumb
+		m.brightness,m.contrast,m.sharpness,m.clarity,(SELECT count(*) FROM media x WHERE x.parent_id=m.id),m.snap_at,p.id,p.title,p.has_thumb
 		FROM media m LEFT JOIN creators c ON c.id=m.creator_id LEFT JOIN media p ON p.id=m.parent_id WHERE %s ORDER BY %s %s,m.id %s LIMIT %d`,
 		strings.Join(where, " AND "), col, dir, dir, limit+1), args...)
 	if err != nil {
@@ -134,7 +136,7 @@ func (s *Server) listMedia(w http.ResponseWriter, r *http.Request, u *User) (any
 		var pt sql.NullString
 		if err := rows.Scan(&m.ID, &m.Platform, &m.Kind, &m.Title, &m.Description, &m.SourceURL, &m.Duration, &m.Width, &m.Height, &m.Size,
 			&m.HasThumb, &m.PublishedAt, &m.DownloadedAt, &m.Favorite, &cid, &cp, &ch, &cn, &cu, &ca,
-			&m.Brightness, &m.Contrast, &m.Snapshots, &m.SnapAt, &pid, &pt, &ph); err != nil {
+			&m.Brightness, &m.Contrast, &m.Sharpness, &m.Clarity, &m.Snapshots, &m.SnapAt, &pid, &pt, &ph); err != nil {
 			return nil, err
 		}
 		if cid.Valid {
