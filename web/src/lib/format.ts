@@ -32,6 +32,16 @@ export function stamp(s: number): string {
   return `${clock(Math.floor(c / 100))},${String(c % 100).padStart(2, '0')}`
 }
 
+/** A rough length of time: "ca. 5 Std." */
+export function rough(s: number): string {
+  if (s < 90) return 'ca. 1 Min.'
+  if (s < 5400) return `ca. ${Math.round(s / 60)} Min.`
+  if (s < 86400 * 2) return `ca. ${Math.round(s / 3600)} Std.`
+  return `ca. ${Math.round(s / 86400)} Tage`
+}
+
+export const count = (n: number) => n.toLocaleString('de')
+
 export function interval(min: number): string {
   if (min % 1440 === 0) return min === 1440 ? 'täglich' : `alle ${min / 1440} Tage`
   if (min % 60 === 0) return min === 60 ? 'stündlich' : `alle ${min / 60} Std.`

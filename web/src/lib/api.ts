@@ -54,6 +54,10 @@ export interface Job extends Options {
   id: number; subscription_id: number | null; platform: Platform; url: string; title: string; status: 'queued' | 'running' | 'done' | 'failed'
   attempts: number; next_attempt: number; error: string; media_id: number | null; finished_at: number; progress: number; speed: string
 }
+export interface JobStats {
+  failed: number; done: number; size: number
+  queues: { platform: Platform; running: number; waiting: number; later: number; paused: number; eta: number }[]
+}
 export interface Album { id: number; name: string; count: number; covers: number[] }
 export interface Target {
   platform: Platform; kind: 'profile' | 'playlist' | 'item'; url: string; handle: string; platform_name: string

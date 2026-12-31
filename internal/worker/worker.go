@@ -177,6 +177,17 @@ func (w *Worker) pause(p string, sec int) {
 	}
 }
 
+// Paused tells until when a platform gets a longer break, because it asked for
+// less, or 0. The few seconds between downloads do not count.
+func (w *Worker) Paused(p string) int64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if t := w.notNow[p]; time.Until(t) > 90*time.Second {
+		return t.Unix()
+	}
+	return 0
+}
+
 func (w *Worker) finish(j *store.Job, l *live, mediaID int64, err error) {
 	w.mu.Lock()
 	delete(w.running, j.ID)

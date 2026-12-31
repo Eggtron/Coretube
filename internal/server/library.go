@@ -441,13 +441,84 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request, u *User) (any, e
 
 func (s *Server) listJobs(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
 	jobs, err := s.St.Jobs(`id IN (SELECT id FROM (SELECT id FROM jobs WHERE user_id=?1 AND status IN('running','queued') ORDER BY status DESC,subscription_id IS NOT NULL,priority DESC,id LIMIT 200)
-		UNION SELECT id FROM (SELECT id FROM jobs WHERE user_id=?1 AND status IN('done','failed') ORDER BY finished_at DESC LIMIT 100))
+		UNION SELECT id FROM (SELECT id FROM jobs WHERE user_id=?1 AND status='failed' ORDER BY finished_at DESC LIMIT 100)
+		UNION SELECT id FROM (SELECT id FROM jobs WHERE user_id=?1 AND status='done' ORDER BY finished_at DESC LIMIT 50))
 		ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END, finished_at DESC, subscription_id IS NOT NULL, priority DESC, id`, u.ID)
 	if err != nil {
 		return nil, err
 	}
 	s.Wk.Live(jobs)
 	return jobs, nil
+}
+
+type queueStats struct {
+	Platform string `json:"platform"`
+	Running  int    `json:"running"`
+	Waiting  int    `json:"waiting"`
+	Later    int    `json:"later"`  // of those waiting, for another attempt
+	Paused   int64  `json:"paused"` // until when the platform gets a break, or 0
+	ETA      int64  `json:"eta"`    // seconds at the pace of the last hour, 0 if unknown
+}
+
+// jobStats sums up the queue, which can be far longer than the list shows.
+func (s *Server) jobStats(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
+	now := store.Now()
+	var out struct {
+		Failed int           `json:"failed"`
+		Done   int           `json:"done"` // in the last 24 hours
+		Size   int64         `json:"size"`
+		Queues []*queueStats `json:"queues"`
+	}
+	out.Queues = []*queueStats{}
+	// Counted from the media, as the list of finished jobs can be cleared.
+	const loaded = "FROM media WHERE user_id=? AND downloaded_at>? AND snap_at IS NULL AND ext_id NOT LIKE 'upload\\_%' ESCAPE '\\'"
+	if err := s.St.QueryRow("SELECT count(*),coalesce(sum(size),0) "+loaded, u.ID, now-24*3600).Scan(&out.Done, &out.Size); err != nil {
+		return nil, err
+	}
+	type pace struct{ n, since int64 }
+	paces := map[string]pace{}
+	rows, err := s.St.Query("SELECT platform,count(*),min(downloaded_at) "+loaded+" GROUP BY platform", u.ID, now-3600)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var p string
+		var v pace
+		if err := rows.Scan(&p, &v.n, &v.since); err != nil {
+			return nil, err
+		}
+		paces[p] = v
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	q, err := s.St.Query(`SELECT platform,sum(status='running'),sum(status='queued'),sum(status='queued' AND next_attempt>?),sum(status='failed')
+		FROM jobs WHERE user_id=? AND status<>'done' GROUP BY platform ORDER BY 3 DESC,platform`, now, u.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer q.Close()
+	for q.Next() {
+		var x queueStats
+		var failed int
+		if err := q.Scan(&x.Platform, &x.Running, &x.Waiting, &x.Later, &failed); err != nil {
+			return nil, err
+		}
+		out.Failed += failed
+		if x.Running+x.Waiting == 0 {
+			continue
+		}
+		if x.Running == 0 {
+			x.Paused = s.Wk.Paused(x.Platform)
+		}
+		// The first download only marks the start, so it takes three to tell.
+		if v := paces[x.Platform]; v.n >= 3 {
+			x.ETA = int64(x.Running+x.Waiting) * max(1, now-v.since) / (v.n - 1)
+		}
+		out.Queues = append(out.Queues, &x)
+	}
+	return out, q.Err()
 }
 
 func (s *Server) addJob(w http.ResponseWriter, r *http.Request, u *User) (any, error) {

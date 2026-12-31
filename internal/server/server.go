@@ -177,6 +177,7 @@ func (s *Server) Handler() (http.Handler, error) {
 
 	on("POST /api/resolve", member, s.resolve)
 	on("GET /api/status", member, s.status)
+	on("GET /api/jobs/stats", member, s.jobStats)
 	on("GET /api/jobs", member, s.listJobs)
 	on("POST /api/jobs", member, s.addJob)
 	on("DELETE /api/jobs/{id}", member, s.deleteJob)
