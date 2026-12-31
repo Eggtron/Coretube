@@ -1,0 +1,23 @@
+services:
+  coretube:
+    build: .
+    restart: unless-stopped
+    environment:
+      # Coolify: assigns the domain and routes it to port 8080.
+      - SERVICE_URL_CORETUBE_8080
+      # Coolify generates this password; see "Environment Variables" there.
+      # Elsewhere set SERVICE_PASSWORD_ADMIN yourself, or leave it empty and use the
+      # setup code from the log. Only read while there are no users yet.
+      - ADMIN_USERNAME=${ADMIN_USERNAME:-admin}
+      - ADMIN_PASSWORD=${SERVICE_PASSWORD_ADMIN:-}
+      # Optional: https://coretube.example.com, if the proxy changes the Host header.
+      - PUBLIC_URL=${PUBLIC_URL:-}
+      # Optional: key for stored secrets. Default is a key file in the data volume.
+      - CORETUBE_SECRET=${CORETUBE_SECRET:-}
+      - TZ=${TZ:-Europe/Berlin}
+    volumes:
+      - coretube-data:/data
+    stop_grace_period: 20s
+
+volumes:
+  coretube-data:

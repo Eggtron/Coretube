@@ -1,0 +1,75 @@
+<script lang="ts">
+  import { post, type Media } from '../lib/api'
+  import { attempt, forget } from '../lib/app.svelte'
+  import Slide from './Slide.svelte'
+  import AlbumPicker from './AlbumPicker.svelte'
+  import ArrowLeft from '@lucide/svelte/icons/arrow-left'
+
+  let { items = $bindable(), start, onclose, onmore }: { items: Media[]; start: number; onclose: (index: number) => void; onmore: () => void } = $props()
+  // svelte-ignore state_referenced_locally
+  let cur = $state(start)
+  let muted = $state(false)
+  let picking = $state<number | null>(null)
+  let el: HTMLElement
+  let then: (() => void) | null = null
+
+  // The browser's back gesture closes the viewer instead of leaving the page.
+  $effect(() => {
+    history.pushState({ viewer: true }, '')
+    const pop = () => { onclose(cur); then?.() }
+    addEventListener('popstate', pop)
+    document.body.style.overflow = 'hidden'
+    el.scrollTop = start * el.clientHeight
+    el.focus()
+    return () => { removeEventListener('popstate', pop); document.body.style.overflow = '' }
+  })
+
+  function leave(next: (() => void) | null = null) {
+    then = next
+    history.back()
+  }
+
+  function scrolled() {
+    const i = Math.round(el.scrollTop / el.clientHeight)
+    if (i !== cur && items[i]) cur = i
+    if (i > items.length - 6) onmore()
+  }
+
+  function key(e: KeyboardEvent) {
+    if (picking !== null) return
+    if (e.key === 'Escape') leave()
+    const d = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
+    if (d) { e.preventDefault(); el.scrollTo({ top: (cur + d) * el.clientHeight, behavior: 'smooth' }) }
+  }
+
+  async function remove(m: Media) {
+    if (!confirm('Dieses Medium endgültig löschen?')) return
+    if (!(await attempt(() => post('/media/actions', { ids: [m.id], action: 'delete' }), 'Gelöscht'))) return
+    forget([m.id])
+    items = items.filter((x) => x.id !== m.id)
+    if (!items.length) leave()
+    else if (cur >= items.length) cur = items.length - 1
+  }
+</script>
+
+<svelte:window onkeydown={key} onresize={() => (el.scrollTop = cur * el.clientHeight)} />
+
+<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+<div class="viewer" bind:this={el} onscroll={scrolled} tabindex="0" role="feed" aria-label="Medien">
+  {#each items as m, i (m.id)}
+    <article>
+      {#if Math.abs(i - cur) <= 1}
+        <Slide {m} active={i === cur} bind:muted onalbum={() => (picking = m.id)} ondelete={() => remove(m)} onleave={leave} />
+      {/if}
+    </article>
+  {/each}
+</div>
+<button class="icon close" onclick={() => leave()} aria-label="Zurück"><ArrowLeft /></button>
+{#if picking !== null}<AlbumPicker ids={[picking]} onclose={() => (picking = null)} />{/if}
+
+<style>
+  .viewer { position: fixed; inset: 0; z-index: 50; background: #000; color: #fff; overflow-y: auto; scroll-snap-type: y mandatory; overscroll-behavior: contain; scrollbar-width: none; outline: none; }
+  .viewer::-webkit-scrollbar { display: none; }
+  article { position: relative; height: 100%; scroll-snap-align: start; scroll-snap-stop: always; overflow: hidden; }
+  .close { position: fixed; z-index: 51; top: calc(var(--top) + 8px); left: 8px; color: #fff; background: rgb(0 0 0 / 0.4); }
+</style>
