@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte'
-  import { ApiError, del, get, post, put, type Enhancing, type Media } from '../lib/api'
+  import { ApiError, del, get, post, put, type AiInfo, type Enhancing, type Media } from '../lib/api'
   import { app, attempt, feeds } from '../lib/app.svelte'
   import { stamp } from '../lib/format'
   import { applyLook, autoBrightness, evenly, frameAt, inside, loadFrames, look } from '../lib/frames'
@@ -8,6 +8,8 @@
   import { distance, sharpness } from '../lib/stack'
   import { Zoom } from '../lib/zoom.svelte'
   import { upload } from '../lib/upload'
+  import { ai, Clock, remember } from '../lib/ai.svelte'
+  import AiOptions from './AiOptions.svelte'
   import Veil from './Veil.svelte'
   import ArrowLeft from '@lucide/svelte/icons/arrow-left'
   import Play from '@lucide/svelte/icons/play'
@@ -21,7 +23,7 @@
   import Sparkles from '@lucide/svelte/icons/sparkles'
   import Focus from '@lucide/svelte/icons/focus'
   import Gauge from '@lucide/svelte/icons/gauge'
-  import X from '@lucide/svelte/icons/x'
+  import Trash from '@lucide/svelte/icons/trash-2'
   import Camera from '@lucide/svelte/icons/camera'
   import ZoomIn from '@lucide/svelte/icons/zoom-in'
   import ZoomOut from '@lucide/svelte/icons/zoom-out'
@@ -259,12 +261,11 @@
   // What the server made of a frame, kept while the video is open.
   interface Still { url: string; img: HTMLImageElement; x: number; y: number; w: number; h: number }
   const MOST = 6
-  let ai = $state<{ available: boolean; faces_ready: boolean } | null>(null)
+  let info = $state<AiInfo | null>(null)
   let listed = $state(false) // frames have their final numbers
-  let faces = $state(localStorage.getItem('ai-faces') !== 'off')
   let stills = $state.raw<Map<number, Still>>(new Map())
   const still = $derived(paused && !job ? stills.get(index) : undefined)
-  $effect(() => { get('/ai').then((r) => (ai = r)).catch(() => {}) })
+  $effect(() => { get('/ai').then((r) => (info = r)).catch(() => {}) })
 
   function keep(i: number, s: Still | null) {
     const next = new Map(stills)
@@ -280,16 +281,16 @@
     stills = next
   }
 
-  const states: Record<string, string> = { wait: 'Wartet auf die KI', load: 'Lädt Gesichter-Modell', work: 'KI rechnet' }
   async function askAI() {
     if (job || !ready || !listed || saving) return
     video.pause()
-    tuning = 'ai' // makes the picture smaller, so before looking at what is in view
+    tuning = '' // changes the picture's size, so before looking at what is in view
     await tick()
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
     await settled()
     if (job) return
-    localStorage.setItem('ai-faces', faces ? 'on' : 'off')
+    remember()
+    const clock = new Clock()
     const at = index, mine = ticket
     // A little more than the view, so there is room to move.
     const a = zoom.area(), mx = Math.round(a.w * 0.08), my = Math.round(a.h * 0.08)
@@ -306,7 +307,7 @@
         else g.drawImage(video, x, y, w, h, 0, 0, w, h)
         const up = await send(await toBlob(c))
         if (mine !== ticket) return
-        id = (await post('/stills', { upload: up, faces })).id
+        id = (await post('/stills', { upload: up, ...ai })).id
         for (;;) {
           if (mine !== ticket) return
           let s: Enhancing | null = null
@@ -325,11 +326,11 @@
               if (mine !== ticket) { URL.revokeObjectURL(url); return }
               keep(at, { url, img, x, y, w, h })
               job = null
-              if (s.with_faces) ai!.faces_ready = true
-              if (s.with_faces && !s.faces) say('Kein Gesicht gefunden, der Rest ist geschärft')
+              get('/ai').then((r) => (info = r)).catch(() => {})
+              if (s.options.faces && !s.faces) say('Kein Gesicht gefunden, der Rest ist geschärft')
               return
             }
-          } else if (s) job = { label: states[s.state] ?? 'KI', at, done: s.done, total: 1 }
+          } else if (s) job = { label: clock.text(s), at, done: s.done, total: 1 }
           await new Promise((r) => setTimeout(r, 500))
         }
       } finally {
@@ -494,8 +495,8 @@
   {#if job}
     <div class="job" role="status"><span>{job.label} …</span><progress max={job.total} value={job.done}></progress><button onclick={() => show(job!.at)}>Abbrechen</button></div>
   {:else if note}<p class="job" role="status">{note}</p>{/if}
-  {#if ai?.available && paused && !job && !note}
-    <button class="pill ai" class:on={still} aria-pressed={!!still} disabled={!listed} onclick={() => (still ? keep(index, null) : askAI())} aria-label={still ? 'KI-Version verwerfen' : 'Standbild mit KI schärfen'}><Wand size={18} />KI</button>
+  {#if info?.available && paused && !job && !note}
+    <button class="pill ai" class:on={still} aria-expanded={tuning === 'ai'} disabled={!listed} onclick={() => (tuning = tuning === 'ai' ? '' : 'ai')} aria-label="Standbild mit KI schärfen"><Wand size={18} />KI</button>
   {/if}
   {#if (enhanced || look(m) || still) && !job}
     <button class="pill compare" aria-pressed={compare} onpointerdown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); compare = true }} onpointerup={() => (compare = false)} onpointercancel={() => (compare = false)}
@@ -512,10 +513,10 @@
       </div>
     {:else if tuning === 'ai'}
       <div class="tune">
+        <AiOptions {info} />
         <div class="row">
-          <label class="faces grow"><input type="checkbox" class="switch" bind:checked={faces} disabled={!!job} /><span>Gesichter verbessern{#if faces && ai && !ai.faces_ready}<span class="dim small">Lädt beim ersten Mal 340 MB</span>{/if}</span></label>
-          <button class="pill" onclick={askAI} disabled={!listed || !!job || saving} aria-label={still ? 'Neu berechnen' : undefined}><Wand size={17} />{still ? 'Neu' : 'Schärfen'}</button>
-          <button class="icon" onclick={() => (tuning = '')} aria-label="KI-Leiste schließen"><X size={20} /></button>
+          <button class="btn primary grow" onclick={askAI} disabled={!listed || !!job || saving}><Wand size={20} />{still ? 'Neu berechnen' : 'Mit KI schärfen'}</button>
+          {#if still}<button class="pill" onclick={() => { keep(index, null); tuning = '' }} aria-label="KI-Version verwerfen"><Trash size={18} /></button>{/if}
         </div>
       </div>
     {:else if tuning}
@@ -525,28 +526,30 @@
         <div class="row"><button class="pill grow" onclick={auto} disabled={!ready}>Automatisch</button><button class="pill grow" onclick={() => set(1, 1)} disabled={!look(m)}>Zurücksetzen</button></div>
       </div>
     {/if}
-    <input class="scrub" type="range" min="0" max={times.length - 1} step="1" value={index} disabled={!ready} aria-label="Bild" aria-valuetext="Bild {index + 1}, {stamp(times[index])}" oninput={(e) => show(Number(e.currentTarget.value))} />
-    <div class="keys">
-      <button onclick={() => jump(-1)} disabled={!ready} aria-label="1 Sekunde zurück"><Rewind size={22} /></button>
-      <button class="frame" onpointerdown={(e) => hold(e, -1)} onpointerup={release} onpointercancel={release} onclick={(e) => { if (!e.detail) step(-1) }} oncontextmenu={(e) => e.preventDefault()} disabled={!ready} aria-label="1 Bild zurück"><StepBack size={24} /></button>
-      <button onclick={toggle} disabled={!ready} aria-label={paused ? 'Abspielen' : 'Pause'}>{#if paused}<Play size={28} fill="currentColor" />{:else}<Pause size={28} fill="currentColor" />{/if}</button>
-      <button class="frame" onpointerdown={(e) => hold(e, 1)} onpointerup={release} onpointercancel={release} onclick={(e) => { if (!e.detail) step(1) }} oncontextmenu={(e) => e.preventDefault()} disabled={!ready} aria-label="1 Bild vor"><StepForward size={24} /></button>
-      <button onclick={() => jump(1)} disabled={!ready} aria-label="1 Sekunde vor"><Forward size={22} /></button>
-    </div>
-    <div class="tools">
-      <button class="pill" onclick={() => (speed = speeds[(speeds.indexOf(speed) + 1) % speeds.length])} aria-label="Tempo {speed.toLocaleString('de')}-fach"><Gauge size={17} />{speed.toLocaleString('de')}×</button>
-      <button class="pill" class:on={tuning === 'light'} class:set={look(m)} onclick={() => (tuning = tuning === 'light' ? '' : 'light')} aria-expanded={tuning === 'light'} aria-label="Helligkeit"><Sun size={18} /></button>
-      <button class="pill" class:on={tuning === 'sharp'} class:set={enhanced} onclick={() => (tuning = tuning === 'sharp' ? '' : 'sharp')} aria-expanded={tuning === 'sharp'} aria-label="Schärfe"><Sparkles size={18} /></button>
-      <span class="pill zoom">
-        <button onclick={() => zoom.to(zoom.view.z / 1.5)} disabled={!zoomed} aria-label="Verkleinern"><ZoomOut size={18} /></button>
-        <button class="z" onclick={() => zoom.to(zoomed ? 1 : 3)} aria-label="Zoom {zoom.view.z.toFixed(1)}-fach, umschalten">{zoom.view.z.toLocaleString('de', { maximumFractionDigits: 1 })}×</button>
-        <button onclick={() => zoom.to(zoom.view.z * 1.5)} disabled={zoom.view.z >= Zoom.MAX} aria-label="Vergrößern"><ZoomIn size={18} /></button>
-      </span>
-    </div>
-    <div class="row">
-      <button class="btn primary grow" onclick={snapshot} disabled={!ready || saving || !!job}><Camera size={20} />{saving ? 'Wird gespeichert …' : done ? 'Gespeichert' : zoomed && part ? 'Ausschnitt speichern' : 'Snapshot speichern'}</button>
-      {#if zoomed}<button class="pill" class:on={!part} aria-pressed={!part} onclick={() => (part = !part)}>Ganzes Bild</button>{/if}
-    </div>
+    {#if tuning !== 'ai'}
+      <input class="scrub" type="range" min="0" max={times.length - 1} step="1" value={index} disabled={!ready} aria-label="Bild" aria-valuetext="Bild {index + 1}, {stamp(times[index])}" oninput={(e) => show(Number(e.currentTarget.value))} />
+      <div class="keys">
+        <button onclick={() => jump(-1)} disabled={!ready} aria-label="1 Sekunde zurück"><Rewind size={22} /></button>
+        <button class="frame" onpointerdown={(e) => hold(e, -1)} onpointerup={release} onpointercancel={release} onclick={(e) => { if (!e.detail) step(-1) }} oncontextmenu={(e) => e.preventDefault()} disabled={!ready} aria-label="1 Bild zurück"><StepBack size={24} /></button>
+        <button onclick={toggle} disabled={!ready} aria-label={paused ? 'Abspielen' : 'Pause'}>{#if paused}<Play size={28} fill="currentColor" />{:else}<Pause size={28} fill="currentColor" />{/if}</button>
+        <button class="frame" onpointerdown={(e) => hold(e, 1)} onpointerup={release} onpointercancel={release} onclick={(e) => { if (!e.detail) step(1) }} oncontextmenu={(e) => e.preventDefault()} disabled={!ready} aria-label="1 Bild vor"><StepForward size={24} /></button>
+        <button onclick={() => jump(1)} disabled={!ready} aria-label="1 Sekunde vor"><Forward size={22} /></button>
+      </div>
+      <div class="tools">
+        <button class="pill" onclick={() => (speed = speeds[(speeds.indexOf(speed) + 1) % speeds.length])} aria-label="Tempo {speed.toLocaleString('de')}-fach"><Gauge size={17} />{speed.toLocaleString('de')}×</button>
+        <button class="pill" class:on={tuning === 'light'} class:set={look(m)} onclick={() => (tuning = tuning === 'light' ? '' : 'light')} aria-expanded={tuning === 'light'} aria-label="Helligkeit"><Sun size={18} /></button>
+        <button class="pill" class:on={tuning === 'sharp'} class:set={enhanced} onclick={() => (tuning = tuning === 'sharp' ? '' : 'sharp')} aria-expanded={tuning === 'sharp'} aria-label="Schärfe"><Sparkles size={18} /></button>
+        <span class="pill zoom">
+          <button onclick={() => zoom.to(zoom.view.z / 1.5)} disabled={!zoomed} aria-label="Verkleinern"><ZoomOut size={18} /></button>
+          <button class="z" onclick={() => zoom.to(zoomed ? 1 : 3)} aria-label="Zoom {zoom.view.z.toFixed(1)}-fach, umschalten">{zoom.view.z.toLocaleString('de', { maximumFractionDigits: 1 })}×</button>
+          <button onclick={() => zoom.to(zoom.view.z * 1.5)} disabled={zoom.view.z >= Zoom.MAX} aria-label="Vergrößern"><ZoomIn size={18} /></button>
+        </span>
+      </div>
+      <div class="row">
+        <button class="btn primary grow" onclick={snapshot} disabled={!ready || saving || !!job}><Camera size={20} />{saving ? 'Wird gespeichert …' : done ? 'Gespeichert' : zoomed && part ? 'Ausschnitt speichern' : 'Snapshot speichern'}</button>
+        {#if zoomed}<button class="pill" class:on={!part} aria-pressed={!part} onclick={() => (part = !part)}>Ganzes Bild</button>{/if}
+      </div>
+    {/if}
   </div>
 </div>
 
@@ -579,8 +582,6 @@
   .pill.compare { grid-area: 2 / 1; position: relative; place-self: end; margin: 10px; background: rgb(40 40 40 / 0.85); touch-action: none; }
   .pill.ai { grid-area: 2 / 1; position: relative; place-self: start end; margin: 10px; }
   .pill.ai:not(.on) { background: rgb(40 40 40 / 0.85); }
-  .tune .faces { display: flex; gap: 10px; min-height: 44px; }
-  .faces .small { display: block; }
   .tools { display: flex; gap: 6px; justify-content: space-between; }
   .pill { min-height: 44px; padding: 0 13px; border-radius: 12px; background: #2a2e32; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: 0.9rem; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .pill.on { background: #fff; color: #111; }

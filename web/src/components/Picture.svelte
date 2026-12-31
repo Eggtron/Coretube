@@ -3,6 +3,8 @@
   import { app, attempt, feeds } from '../lib/app.svelte'
   import { stamp } from '../lib/format'
   import { Zoom } from '../lib/zoom.svelte'
+  import { ai as options, Clock, remember } from '../lib/ai.svelte'
+  import AiOptions from './AiOptions.svelte'
   import Veil from './Veil.svelte'
   import ArrowLeft from '@lucide/svelte/icons/arrow-left'
   import Wand from '@lucide/svelte/icons/wand-sparkles'
@@ -19,9 +21,9 @@
   let shown = $state(0) // the AI file that has arrived
 
   let ai = $state<Enhancing | null>(null)
-  let faces = $state(localStorage.getItem('ai-faces') !== 'off')
+  let clock = new Clock()
+  let doing = $state('')
   const busy = $derived(ai?.state === 'wait' || ai?.state === 'load' || ai?.state === 'work')
-  const doing = $derived(ai?.state === 'wait' ? 'Wartet, bis die KI frei ist' : ai?.state === 'load' ? 'Lädt das Gesichter-Modell (340 MB, nur einmal)' : 'Die KI rechnet')
 
   async function refresh() {
     const r = await get<Enhancing>(`/media/${m.id}/enhance`)
@@ -31,6 +33,7 @@
       feeds.clear()
     }
     ai = r
+    doing = clock.text(r)
   }
   $effect(() => { if (snapshot) attempt(refresh) })
   $effect(() => {
@@ -39,8 +42,9 @@
     return () => clearInterval(id)
   })
   const start = () => attempt(async () => {
-    localStorage.setItem('ai-faces', faces ? 'on' : 'off')
-    await post(`/media/${m.id}/enhance`, { faces })
+    remember()
+    clock = new Clock()
+    await post(`/media/${m.id}/enhance`, options)
     await refresh()
   })
   const drop = () => attempt(async () => { await del(`/media/${m.id}/enhance`); await refresh() })
@@ -86,8 +90,8 @@
         <progress max="1" value={ai.state === 'wait' ? undefined : ai.done}></progress>
       {:else}
         {#if ai.state === 'failed'}<p class="small error" role="alert">{ai.error}</p>
-        {:else if ai.state === 'done' && ai.with_faces && !ai.faces}<p class="small dim">Kein Gesicht gefunden, der Rest ist geschärft.</p>{/if}
-        <label class="row"><span class="grow">Gesichter verbessern<span class="dim small">{faces && !ai.faces_ready ? 'Lädt beim ersten Mal 340 MB' : 'Details werden geschätzt, Gesichter können leicht abweichen'}</span></span><input type="checkbox" class="switch" bind:checked={faces} /></label>
+        {:else if ai.state === 'done' && ai.options.faces && !ai.faces}<p class="small dim">Kein Gesicht gefunden, der Rest ist geschärft.</p>{/if}
+        <AiOptions info={ai} />
         <div class="row">
           <button class="btn primary grow" onclick={start}><Wand size={20} />{better ? 'Neu berechnen' : 'Mit KI schärfen'}</button>
           {#if better}<button class="pill" onclick={drop} aria-label="KI-Version löschen"><Trash size={18} /></button>{/if}
@@ -110,7 +114,13 @@
   .pill.compare { grid-area: 2 / 1; position: relative; place-self: end; margin: 10px; background: rgb(40 40 40 / 0.85); touch-action: none; }
   .panel { grid-area: 3 / 1; display: grid; gap: 12px; padding: 14px 14px calc(var(--bottom) + 12px); background: #121416; width: 100%; max-width: 620px; margin: 0 auto; border-radius: 16px 16px 0 0; }
   .panel p { margin: 0; }
-  .panel label .small { display: block; font-weight: 400; }
   .error { color: #ff9c8a; }
+  @media (max-height: 520px) and (orientation: landscape) {
+    .studio { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 330px; }
+    .top { grid-area: 1 / 2; }
+    .stage { grid-area: 1 / 1 / 3 / 2; }
+    .stage:last-child { grid-column-end: 3; }
+    .panel { grid-area: 2 / 2; align-self: end; border-radius: 0; max-height: 100%; overflow-y: auto; }
+  }
   progress { width: 100%; accent-color: var(--accent); }
 </style>

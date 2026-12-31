@@ -6,6 +6,8 @@ import (
 	"errors"
 	"os"
 	"time"
+
+	"github.com/eggtron/coretube/internal/ai"
 )
 
 // A still is a frame, or part of one, that the AI sharpens while its video is
@@ -23,7 +25,7 @@ const (
 )
 
 // Still starts sharpening an uploaded picture and returns a number to ask for.
-func (w *Worker) Still(userID int64, up Upload, faces bool) (int64, error) {
+func (w *Worker) Still(userID int64, up Upload, o ai.Options) (int64, error) {
 	p, err := w.uploadPath(userID, up.ID)
 	if err != nil {
 		return 0, err
@@ -50,7 +52,7 @@ func (w *Worker) Still(userID int64, up Upload, faces bool) (int64, error) {
 	}
 	w.lastStill++
 	id := w.lastStill
-	s := &still{Enhancing: Enhancing{With: faces}, user: userID, begun: time.Now()}
+	s := &still{Enhancing: Enhancing{Options: o}, user: userID, begun: time.Now()}
 	w.stills[id] = s
 	w.sharpen(&s.Enhancing, func(_ context.Context, src string) error {
 		if os.Rename(p, src) != nil {

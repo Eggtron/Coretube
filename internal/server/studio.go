@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/eggtron/coretube/internal/ai"
 	"github.com/eggtron/coretube/internal/platform"
 	"github.com/eggtron/coretube/internal/worker"
 )
@@ -94,19 +95,22 @@ func (s *Server) addSnapshot(w http.ResponseWriter, r *http.Request, u *User) (a
 }
 
 func (s *Server) aiInfo(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
-	return map[string]bool{"available": s.Wk.AI.Available(), "faces_ready": s.Wk.AI.HasFaces()}, nil
+	return map[string]any{"available": s.Wk.AI.Available(), "missing": s.Wk.AI.Missing()}, nil
 }
 
 // addStill asks the AI for a sharper version of a frame that is not saved.
 func (s *Server) addStill(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
 	in, err := body[struct {
 		Upload worker.Upload
-		Faces  bool
+		ai.Options
 	}](r)
 	if err != nil {
 		return nil, err
 	}
-	id, err := s.Wk.Still(u.ID, in.Upload, in.Faces)
+	if !in.Options.Valid() {
+		return nil, bad("Ungültige Anfrage")
+	}
+	id, err := s.Wk.Still(u.ID, in.Upload, in.Options)
 	return map[string]int64{"id": id}, uploadError(err)
 }
 
@@ -136,11 +140,14 @@ func (s *Server) dropStill(w http.ResponseWriter, r *http.Request, u *User) (any
 
 // enhance asks the AI for a sharper version of a snapshot.
 func (s *Server) enhance(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
-	in, err := body[struct{ Faces bool }](r)
+	in, err := body[ai.Options](r)
 	if err != nil {
 		return nil, err
 	}
-	return nil, s.Wk.Enhance(u.ID, pathID(r), in.Faces)
+	if !in.Valid() {
+		return nil, bad("Ungültige Anfrage")
+	}
+	return nil, s.Wk.Enhance(u.ID, pathID(r), in)
 }
 
 func (s *Server) dropEnhanced(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
@@ -165,9 +172,9 @@ func (s *Server) enhancing(w http.ResponseWriter, r *http.Request, u *User) (any
 		f, err = nil, nil
 	}
 	return struct {
-		Available  bool  `json:"available"`
-		FacesReady bool  `json:"faces_ready"`
-		File       *file `json:"file"`
+		Available bool             `json:"available"`
+		Missing   map[string]int64 `json:"missing"`
+		File      *file            `json:"file"`
 		*worker.Enhancing
-	}{s.Wk.AI.Available(), s.Wk.AI.HasFaces(), f, st}, err
+	}{s.Wk.AI.Available(), s.Wk.AI.Missing(), f, st}, err
 }

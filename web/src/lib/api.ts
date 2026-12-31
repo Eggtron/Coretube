@@ -33,7 +33,9 @@ export type Platform = 'youtube' | 'tiktok' | 'instagram' | 'other'
 export interface Creator { id: number; platform: Platform; handle: string; name: string; url: string; has_avatar: boolean }
 export interface CreatorRow extends Creator { count: number; snapshots: number; latest: number; subscription_id: number | null }
 export interface MediaFile { id: number; kind: 'video' | 'image' | 'audio'; mime: string; size: number; width: number; height: number; ai: boolean }
-export interface Enhancing { available: boolean; faces_ready: boolean; file: MediaFile | null; state: '' | 'wait' | 'load' | 'work' | 'done' | 'failed'; done: number; faces: number; with_faces: boolean; error: string }
+export interface AiInfo { available: boolean; missing: Record<string, number> }
+export interface AiOptions { model: 'fast' | 'natural' | 'strong'; soft: 1 | 2 | 3; faces: boolean }
+export interface Enhancing extends AiInfo { file: MediaFile | null; state: '' | 'wait' | 'load' | 'work' | 'done' | 'failed'; done: number; faces: number; options: AiOptions; error: string }
 export interface Media {
   id: number; platform: Platform; kind: 'video' | 'image' | 'gallery' | 'audio'; title: string; description: string; source_url: string
   duration: number; width: number; height: number; size: number; has_thumb: boolean; published_at: number; downloaded_at: number

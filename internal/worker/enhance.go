@@ -11,23 +11,24 @@ import (
 	"path"
 	"path/filepath"
 
+	"github.com/eggtron/coretube/internal/ai"
 	"github.com/eggtron/coretube/internal/storage"
 )
 
 // Enhancing is the state of a picture the AI is asked to sharpen. It lives in
 // memory: after a restart the picture is simply as it was.
 type Enhancing struct {
-	State string  `json:"state"` // wait, load (the network), work, done or failed
-	Done  float64 `json:"done"`
-	Faces int     `json:"faces"` // found
-	With  bool    `json:"with_faces"`
-	Error string  `json:"error"`
+	State   string     `json:"state"` // wait, load (the network), work, done or failed
+	Done    float64    `json:"done"`
+	Faces   int        `json:"faces"` // found
+	Options ai.Options `json:"options"`
+	Error   string     `json:"error"`
 
 	cancel context.CancelFunc
 }
 
 // Enhance starts sharpening a user's snapshot. One runs at a time.
-func (w *Worker) Enhance(userID, id int64, faces bool) error {
+func (w *Worker) Enhance(userID, id int64, o ai.Options) error {
 	var target, key, platformName, ext string
 	err := w.St.QueryRow(`SELECT f.storage,f.key,m.platform,m.ext_id FROM media m JOIN media_files f ON f.media_id=m.id
 		WHERE m.id=? AND m.user_id=? AND m.snap_at IS NOT NULL AND f.ai=0`, id, userID).Scan(&target, &key, &platformName, &ext)
@@ -39,7 +40,7 @@ func (w *Worker) Enhance(userID, id int64, faces bool) error {
 	if e := w.enhancing[id]; e != nil && e.cancel != nil {
 		return nil // already at it
 	}
-	e := &Enhancing{With: faces}
+	e := &Enhancing{Options: o}
 	w.enhancing[id] = e
 	w.sharpen(e, func(ctx context.Context, src string) error {
 		err := w.Fs.Fetch(ctx, target, key, src)
@@ -88,7 +89,7 @@ func (w *Worker) sharpen(e *Enhancing, load, keep func(ctx context.Context, file
 			if err := load(ctx, src); err != nil {
 				return 0, err
 			}
-			n, err := w.AI.Enhance(ctx, src, dst, e.With, func(what string, done float64) { set(func() { e.State, e.Done = what, done }) })
+			n, err := w.AI.Enhance(ctx, src, dst, e.Options, func(what string, done float64) { set(func() { e.State, e.Done = what, done }) })
 			if err != nil {
 				return 0, err
 			}

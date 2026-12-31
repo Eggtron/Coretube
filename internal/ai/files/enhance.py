@@ -1,4 +1,10 @@
-"""Makes a picture sharper and larger: enhance.py IN OUT THREADS MODELS [FACE_MODEL]
+"""Makes a picture sharper and larger: enhance.py IN OUT THREADS MODELS SHRINK STEPS [FACE_MODEL]
+
+STEPS   networks to run one after the other, separated by commas
+SHRINK  how far the picture is made smaller before a chain of networks. Video
+        is softer than its size suggests, and a network takes that softness for
+        real unless the pixels are crisp. It then draws much more texture.
+
 
 upscale.onnx  Real-ESRGAN, realesr-general-x4v3 mixed half and half with its
               "wdn" twin, which is that project's default (BSD-3-Clause)
@@ -45,9 +51,8 @@ def planes(a):
     return a.transpose(2, 0, 1)[None]
 
 
-def upscale(net, im, s, done):
+def upscale(net, im, s, done, tile=192, pad=12):
     """Enlarges s times, tile by tile. The margin hides the seams."""
-    tile, pad = 192, 12
     w, h = im.size
     a = np.pad(np.asarray(im), ((pad, pad), (pad, pad), (0, 0)), "symmetric" if min(w, h) >= pad else "edge")
     out = Image.new("RGB", (w * s, h * s))
@@ -61,6 +66,39 @@ def upscale(net, im, s, done):
         out.paste(r.crop((pad * s, pad * s, r.width - pad * s, r.height - pad * s)), (x * s, y * s))
         done((n + 1) / len(spots))
     return out
+
+
+def chain(steps, im, s, shrink, threads, done):
+    """Several strong networks, each on the result of the one before."""
+    size = (im.width * s, im.height * s)
+    scales = [shrink] + [min(s / 4, 1)] * (len(steps) - 1)
+    sizes = [(max(1, round(im.width * k)), max(1, round(im.height * k))) for k in scales]
+    tile, pad = 160, 20
+    side = lambda n: n + 2 * pad * -(-n // tile)  # with the margins of its tiles
+    costs = [side(w) * side(h) for w, h in sizes]
+    total, spent = sum(costs), 0
+    out = im
+    for path, to, cost in zip(steps, sizes, costs):
+        small = out.resize(to, Image.LANCZOS)
+        net = load(path, threads)
+        out = upscale(net, small, 4, lambda p: done((spent + p * cost) / total), tile, pad)
+        del net
+        spent += cost
+    if out.size != size:
+        out = out.resize(size, Image.LANCZOS)
+    # Light and colour stay those of the original.
+    r = max(4, max(im.size) / 100)
+    low = lambda v: np.asarray(v.resize(im.size, Image.BOX).filter(ImageFilter.GaussianBlur(r)), np.int16)
+    d = low(im) - low(out)
+    rows = 256
+    a = np.asarray(out).copy()
+    shift = [Image.fromarray(d[:, :, c].astype(np.float32)) for c in range(3)]
+    for y in range(0, size[1], rows):
+        h = min(rows, size[1] - y)
+        for c in range(3):
+            part = shift[c].resize((size[0], h), Image.BILINEAR, box=(0, y / s, im.width, (y + h) / s))
+            a[y:y + h, :, c] = (a[y:y + h, :, c] + np.asarray(part) + 0.5).clip(0, 255).astype(np.uint8)
+    return Image.fromarray(a)
 
 
 def faces(net, im):
@@ -150,14 +188,20 @@ def main():
     src, dst, threads, models = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
     im = Image.open(src).convert("RGB")
     s = max(1, min(4, LONGEST // max(im.size)))
-    part = 0.7 if len(sys.argv) > 5 else 1.0
-    net = load(os.path.join(models, "upscale.onnx"), threads)
-    out = upscale(net, im, s, lambda p: progress(p * part))
-    del net
-    if len(sys.argv) > 5:
+    shrink, steps = float(sys.argv[5]), [os.path.join(models, n) for n in sys.argv[6].split(",")]
+    face = sys.argv[7] if len(sys.argv) > 7 else ""
+    quick = len(steps) == 1
+    part = 1.0 if not face else 0.7 if quick else 0.95
+    if quick:
+        net = load(steps[0], threads)
+        out = upscale(net, im, s, lambda p: progress(p * part))
+        del net
+    else:
+        out = chain(steps, im, s, shrink, threads, lambda p: progress(p * part))
+    if face:
         found = faces(load(os.path.join(models, "faces.onnx"), threads), im)
         if found:
-            net = load(sys.argv[5], threads)
+            net = load(face, threads)
             for n, pts in enumerate(found):
                 restore(net, im, out, s, pts)
                 progress(part + (1 - part) * (n + 1) / len(found))
