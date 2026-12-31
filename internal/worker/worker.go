@@ -16,7 +16,6 @@ import (
 	"regexp"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/eggtron/coretube/internal/platform"
@@ -53,6 +52,8 @@ type Worker struct {
 	notNow   map[string]time.Time // per platform: no new work before
 	listLock map[string]*sync.Mutex
 	move     MoveState
+
+	importing sync.Mutex
 }
 
 func New(st *store.Store, pl *platform.Service, fs *storage.Storage, dataDir string) *Worker {
@@ -87,6 +88,7 @@ func (w *Worker) Start(ctx context.Context) error {
 	w.loop(6*time.Hour, func() {
 		w.St.Exec("DELETE FROM jobs WHERE status='done' AND finished_at<?", store.Now()-14*24*3600)
 		w.St.Exec("DELETE FROM sessions WHERE expires_at<?", store.Now())
+		w.cleanUploads()
 	})
 	return nil
 }
@@ -240,9 +242,8 @@ func (w *Worker) Remove(userID, id int64) error {
 }
 
 func (w *Worker) download(ctx context.Context, j *store.Job, l *live) (int64, error) {
-	var fs syscall.Statfs_t
-	if syscall.Statfs(w.DataDir, &fs) == nil && uint64(fs.Bavail)*uint64(fs.Bsize) < minFree {
-		return 0, &platform.Failure{Code: "space", Msg: "Zu wenig freier Speicherplatz auf dem Server."}
+	if !w.space(0) {
+		return 0, &platform.Failure{Code: "space", Msg: ErrSpace.Error()}
 	}
 	if j.Platform == platform.Other {
 		if err := platform.CheckPublic(ctx, j.URL); err != nil {
@@ -260,6 +261,11 @@ func (w *Worker) download(ctx context.Context, j *store.Job, l *live) (int64, er
 	if err != nil {
 		return 0, err
 	}
+	return w.save(ctx, j, res, dir)
+}
+
+// save moves a result into the storage and the library. dir is for scratch files.
+func (w *Worker) save(ctx context.Context, j *store.Job, res *platform.Result, dir string) (int64, error) {
 	thumb := filepath.Join(dir, "thumb.jpg")
 	hasThumb := platform.Thumbnail(ctx, res, thumb) == nil
 
@@ -325,7 +331,7 @@ func (w *Worker) download(ctx context.Context, j *store.Job, l *live) (int64, er
 	}
 	var id int64
 	var old []stored
-	err = w.St.Tx(func(tx *sql.Tx) error {
+	err := w.St.Tx(func(tx *sql.Tx) error {
 		old = nil
 		creator, err := store.UpsertCreator(tx, j.UserID, j.Platform, res.Creator)
 		if err != nil {

@@ -180,6 +180,10 @@ func (s *Server) Handler() (http.Handler, error) {
 	on("POST /api/subscriptions", member, s.addSub)
 	on("POST /api/subscriptions/check", member, s.checkSubs)
 	on("POST /api/subscriptions/{id}/sync", member, s.syncSub)
+	on("POST /api/subscriptions/{id}/media", member, s.addToSub)
+	on("POST /api/uploads", member, s.newUpload)
+	on("PUT /api/uploads/{id}", member, s.putUpload)
+	on("DELETE /api/uploads/{id}", member, s.dropUpload)
 	on("PUT /api/subscriptions/{id}", member, s.updateSub)
 	on("DELETE /api/subscriptions/{id}", member, s.deleteSub)
 

@@ -120,7 +120,7 @@
   <button onclick={onalbum} aria-label="Zu Album"><FolderPlus /></button>
   <button onclick={save} aria-label="Auf das Gerät laden"><Download /></button>
   {#if visuals[cx]?.kind === 'video'}<button onclick={fullscreen} aria-label="Vollbild"><Maximize /></button>{/if}
-  <a href={m.source_url} target="_blank" rel="noreferrer" aria-label="Original öffnen"><External /></a>
+  {#if m.source_url}<a href={m.source_url} target="_blank" rel="noreferrer" aria-label="Original öffnen"><External /></a>{/if}
   <button onclick={ondelete} aria-label="Löschen"><Trash /></button>
 </div>
 
@@ -130,7 +130,7 @@
     <button class="row who" onclick={() => onleave(() => go(`/creator/${c.id}`))}><Avatar id={c.id} name={c.name} has={c.has_avatar} size={36} /><b class="cut">{c.name}</b></button>
   {/if}
   <button class="text" class:open onclick={() => (open = !open)} aria-expanded={open}>{open ? m.description || m.title : m.title}</button>
-  <p class="small dim">{platformName[m.platform]} · {ago(m.published_at)}</p>
+  <p class="small dim">{platformName[m.platform]}{m.source_url ? '' : ' · Eigener Upload'} · {ago(m.published_at)}</p>
   {#if player && duration > 0 && Number.isFinite(duration)}
     <div class="seek"><span>{clock(time)}</span><input type="range" min="0" max={duration} step="0.1" value={time} aria-label="Position" oninput={(e) => { player!.currentTime = Number(e.currentTarget.value) }} /><span>{clock(duration)}</span></div>
   {/if}

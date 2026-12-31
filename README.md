@@ -3,6 +3,7 @@
 Selbst gehostete Mediensammlung: Profilen auf YouTube, TikTok und Instagram folgen, neue Beiträge automatisch laden und in einem eigenen Feed ansehen. Für das Smartphone gebaut, als Web-App installierbar.
 
 - **Abos** mit eigenem Intervall, Bereichen (Videos, Shorts, Reels, Stories …), Qualität und Titelfilter
+- **Eigene Fotos und Videos** vom Gerät zu einem Abo hinzufügen
 - **Einzelne Links** laden: Video, ohne Ton oder nur Ton; Fotostrecken samt Musik
 - **Feed** nach Profil, Plattform und Art filtern, sortieren, durchsuchen; Vollbildansicht zum Wischen
 - **Alben und Favoriten**, auch für mehrere Medien auf einmal

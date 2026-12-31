@@ -4,6 +4,7 @@
   import { ago, interval, media, platformName } from '../lib/format'
   import Avatar from '../components/Avatar.svelte'
   import Sheet from '../components/Sheet.svelte'
+  import UploadSheet from '../components/UploadSheet.svelte'
   import OptionFields from '../components/OptionFields.svelte'
   import IntervalField from '../components/IntervalField.svelte'
   import Refresh from '@lucide/svelte/icons/refresh-cw'
@@ -15,6 +16,7 @@
   let loaded = $state(false)
   let q = $state('')
   let edit = $state<Subscription | null>(null)
+  let adding = $state<Subscription | null>(null)
   let selecting = $state(false)
   let picked = $state<number[]>([])
   const shown = $derived(subs.filter((s) => (s.name + s.url).toLowerCase().includes(q.toLowerCase())))
@@ -53,7 +55,7 @@
   }
   async function remove(ids: number[]) {
     if (!confirm(ids.length === 1 ? 'Dieses Abo beenden?' : `${ids.length} Abos beenden?`)) return
-    const withMedia = confirm('Auch alle damit geladenen Medien löschen?\n\nOK = Medien löschen, Abbrechen = Medien behalten')
+    const withMedia = confirm('Auch alle Medien löschen, die dazugehören? Das gilt auch für eigene Uploads.\n\nOK = Medien löschen, Abbrechen = Medien behalten')
     await attempt(async () => { for (const id of ids) await del(`/subscriptions/${id}${withMedia ? '?media' : ''}`) }, 'Abo beendet')
     if (withMedia) feeds.clear()
     edit = null; selecting = false; picked = []
@@ -135,11 +137,14 @@
         {#if s.creator_id}<a class="btn grow" href="/creator/{s.creator_id}">{media(s.media_count)} ansehen</a>{/if}
         <a class="btn grow" href={s.url} target="_blank" rel="noreferrer">Original</a>
       </div>
+      <button type="button" class="btn wide" onclick={() => { adding = s; edit = null }}>Eigene Fotos und Videos hinzufügen</button>
       <button type="button" class="btn wide" onclick={() => sync(s)}>Alle Beiträge nachladen</button>
       <button type="button" class="btn danger wide" onclick={() => remove([s.id])}>Abo beenden</button>
     </form>
   </Sheet>
 {/if}
+
+{#if adding}<UploadSheet sub={adding} onclose={() => { adding = null; load() }} />{/if}
 
 <style>
   .item { padding-right: 10px; gap: 6px; }
