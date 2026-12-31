@@ -35,6 +35,8 @@ type Result struct {
 	PublishedAt int64
 	Files       []File
 	Thumb       string // optional picture supplied by the platform
+	Parent      int64  // the video a snapshot was taken from, or 0
+	SnapAt      float64
 }
 
 type Progress func(percent float64, speed string)

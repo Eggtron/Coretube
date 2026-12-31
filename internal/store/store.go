@@ -235,7 +235,7 @@ type Subscription struct {
 const subCols = `s.id,s.user_id,s.creator_id,s.platform,s.kind,s.url,s.name,s.enabled,s.interval_min,s.tabs,
  s.mode,s.quality,s.codec,s.audio_format,s.title_regex,s.skip_members,s.backfill,s.initialized,s.created_at,
  s.last_checked,s.next_check,s.last_error,s.fail_count,
- (SELECT count(*) FROM media m WHERE m.subscription_id=s.id),
+ (SELECT count(*) FROM media m WHERE m.subscription_id=s.id AND m.snap_at IS NULL),
  coalesce((SELECT avatar_at>0 FROM creators c WHERE c.id=s.creator_id),0)`
 
 // Subscriptions returns the rows matching a trusted WHERE clause over alias s.

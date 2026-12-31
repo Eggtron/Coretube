@@ -31,12 +31,16 @@ export const del = <T = any>(p: string) => api<T>('DELETE', p)
 
 export type Platform = 'youtube' | 'tiktok' | 'instagram' | 'other'
 export interface Creator { id: number; platform: Platform; handle: string; name: string; url: string; has_avatar: boolean }
-export interface CreatorRow extends Creator { count: number; latest: number; subscription_id: number | null }
+export interface CreatorRow extends Creator { count: number; snapshots: number; latest: number; subscription_id: number | null }
 export interface MediaFile { id: number; kind: 'video' | 'image' | 'audio'; mime: string; size: number; width: number; height: number }
 export interface Media {
   id: number; platform: Platform; kind: 'video' | 'image' | 'gallery' | 'audio'; title: string; description: string; source_url: string
   duration: number; width: number; height: number; size: number; has_thumb: boolean; published_at: number; downloaded_at: number
   favorite: boolean; creator: Creator | null; files: MediaFile[]
+  brightness: number; contrast: number
+  snapshots: number // taken from this video
+  snap_at: number | null // set on snapshots
+  parent: { id: number; title: string; has_thumb: boolean } | null
 }
 export interface Options { mode: string; quality: string; codec: string; audio_format: string }
 export interface Tab { id: string; name: string }

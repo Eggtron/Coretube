@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { untrack } from 'svelte'
   import { post, type Media } from '../lib/api'
-  import { attempt, forget } from '../lib/app.svelte'
+  import { app, attempt, forget, go } from '../lib/app.svelte'
+  import Studio from './Studio.svelte'
   import Slide from './Slide.svelte'
   import Veil from './Veil.svelte'
   import AlbumPicker from './AlbumPicker.svelte'
@@ -13,17 +15,37 @@
   let picking = $state<number | null>(null)
   let el: HTMLElement
   let then: (() => void) | null = null
+  let studio = $state<{ m: Media; file: number; at: number } | null>(null)
+  let through = false // leaving the studio and the viewer in one go
 
   // The browser's back gesture closes the viewer instead of leaving the page.
   $effect(() => {
     history.pushState({ viewer: true }, '')
-    const pop = () => { onclose(cur); then?.() }
+    const pop = () => {
+      if (studio) { studio = null; if (!through) { el.focus(); return } }
+      onclose(cur)
+      then?.()
+    }
     addEventListener('popstate', pop)
     document.body.style.overflow = 'hidden'
     el.scrollTop = start * el.clientHeight
     el.focus()
+    const o = untrack(() => app.open), m = untrack(() => items[start])
+    app.open = null
+    const clip = m?.files.find((f) => f.kind === 'video')
+    if (o && o.id === m?.id && clip) enter(m, clip.id, o.at)
     return () => { removeEventListener('popstate', pop); document.body.style.overflow = '' }
   })
+
+  function enter(m: Media, file: number, at: number) {
+    history.pushState({ studio: true }, '')
+    studio = { m, file, at }
+  }
+  function snapshots(id: number) {
+    then = () => go('/video/' + id)
+    through = true
+    history.go(-2)
+  }
 
   function leave(next: (() => void) | null = null) {
     then = next
@@ -37,7 +59,7 @@
   }
 
   function key(e: KeyboardEvent) {
-    if (picking !== null) return
+    if (picking !== null || studio) return
     if (e.key === 'Escape') leave()
     const d = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
     if (d) { e.preventDefault(); el.scrollTo({ top: (cur + d) * el.clientHeight, behavior: 'smooth' }) }
@@ -60,13 +82,14 @@
   {#each items as m, i (m.id)}
     <article>
       {#if Math.abs(i - cur) <= 1}
-        <Slide {m} active={i === cur} bind:muted onalbum={() => (picking = m.id)} ondelete={() => remove(m)} onleave={leave} />
+        <Slide {m} active={i === cur && !studio} bind:muted onalbum={() => (picking = m.id)} ondelete={() => remove(m)} onleave={leave} onstudio={(file, at) => enter(m, file, at)} />
       {/if}
     </article>
   {/each}
 </div>
 <button class="icon close" onclick={() => leave()} aria-label="Zurück"><ArrowLeft /></button>
 <div class="veil-switch"><Veil /></div>
+{#if studio}{@const s = studio}<Studio m={s.m} file={s.file} at={s.at} {muted} onclose={() => history.back()} onsnapshots={() => snapshots(s.m.id)} />{/if}
 {#if picking !== null}<AlbumPicker ids={[picking]} onclose={() => (picking = null)} />{/if}
 
 <style>

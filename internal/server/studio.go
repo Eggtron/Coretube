@@ -1,0 +1,81 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"time"
+
+	"github.com/eggtron/coretube/internal/platform"
+	"github.com/eggtron/coretube/internal/worker"
+)
+
+// Reading every packet of a long video is not worth the wait.
+const maxListed = 30 * 60
+
+var probing = make(chan struct{}, 2)
+
+// frames lists when each picture of a video file is shown.
+func (s *Server) frames(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
+	var target, key string
+	var dur float64
+	if err := s.St.QueryRow("SELECT f.storage,f.key,m.duration FROM media_files f JOIN media m ON m.id=f.media_id WHERE f.id=? AND f.kind='video' AND m.user_id=?",
+		pathID(r), u.ID).Scan(&target, &key, &dur); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
+	defer cancel()
+	select {
+	case probing <- struct{}{}:
+		defer func() { <-probing }()
+	case <-ctx.Done():
+		return nil, bad("Der Server ist gerade ausgelastet")
+	}
+	src, err := s.Fs.Source(ctx, target, key)
+	if err != nil {
+		return nil, err
+	}
+	t, err := platform.Frames(ctx, src, dur <= maxListed)
+	if err != nil {
+		return nil, bad(err.Error())
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "private, max-age=604800")
+	json.NewEncoder(w).Encode(t)
+	return raw{}, nil
+}
+
+// putLook stores how bright a video is shown.
+func (s *Server) putLook(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
+	in, err := body[struct{ Brightness, Contrast float64 }](r)
+	if err != nil {
+		return nil, err
+	}
+	if !(in.Brightness >= 0.2 && in.Brightness <= 5 && in.Contrast >= 0.2 && in.Contrast <= 3) {
+		return nil, bad("Ungültige Werte")
+	}
+	res, err := s.St.Exec("UPDATE media SET brightness=?,contrast=? WHERE id=? AND user_id=?", in.Brightness, in.Contrast, pathID(r), u.ID)
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, errNotFound
+	}
+	return nil, nil
+}
+
+// addSnapshot files an uploaded picture under the video it was taken from.
+func (s *Server) addSnapshot(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
+	in, err := body[struct {
+		Upload worker.Upload
+		At     float64
+	}](r)
+	if err != nil {
+		return nil, err
+	}
+	if !(in.At >= 0 && in.At < 1e6) {
+		return nil, bad("Ungültige Anfrage")
+	}
+	id, err := s.Wk.Snapshot(s.Ctx, u.ID, pathID(r), in.Upload, in.At)
+	return map[string]int64{"id": id}, uploadError(err)
+}

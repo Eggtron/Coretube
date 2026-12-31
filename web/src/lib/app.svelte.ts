@@ -9,6 +9,8 @@ export const app = $state({
   path: location.pathname,
   veiled: true, // media are blurred; on again whenever the app is opened
   adding: null as null | string, // text for the "add" sheet
+  open: null as null | { id: number; at: number }, // video to open at a time, once its feed is loaded
+  snaps: 0, // goes up with every snapshot taken
   status: { active: 0, failed: 0, sub_errors: 0, latest: 0 },
   toasts: [] as { id: number; text: string; bad: boolean }[],
 })

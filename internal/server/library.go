@@ -49,6 +49,17 @@ type media struct {
 	Favorite     bool        `json:"favorite"`
 	Creator      *creatorRef `json:"creator"`
 	Files        []file      `json:"files"`
+	Brightness   float64     `json:"brightness"`
+	Contrast     float64     `json:"contrast"`
+	Snapshots    int         `json:"snapshots"` // taken from this video
+	SnapAt       *float64    `json:"snap_at"`   // set on snapshots
+	Parent       *parentRef  `json:"parent"`
+}
+
+type parentRef struct {
+	ID       int64  `json:"id"`
+	Title    string `json:"title"`
+	HasThumb bool   `json:"has_thumb"`
 }
 
 func (s *Server) listMedia(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
@@ -60,6 +71,16 @@ func (s *Server) listMedia(w http.ResponseWriter, r *http.Request, u *User) (any
 	}
 	if v := q.Get("platform"); v != "" {
 		and("m.platform=?", v)
+	}
+	// Snapshots stay out of the feed, unless they are asked for or were put
+	// somewhere on purpose.
+	snaps := q.Get("kind") == "snapshot"
+	if v := q.Get("video"); v != "" {
+		and("(m.id=? OR m.parent_id=?)", v, v)
+	} else if snaps {
+		and("m.snap_at IS NOT NULL")
+	} else if q.Get("favorite") == "" && q.Get("album") == "" {
+		and("m.snap_at IS NULL")
 	}
 	switch q.Get("kind") {
 	case "video":
@@ -82,6 +103,8 @@ func (s *Server) listMedia(w http.ResponseWriter, r *http.Request, u *User) (any
 	col, dir, cmp := "m.downloaded_at", "DESC", "<"
 	if q.Get("sort") == "published" {
 		col = "m.published_at"
+	} else if snaps {
+		col = "coalesce(m.parent_id,0)" // keeps those of one video together
 	}
 	if q.Get("dir") == "asc" {
 		dir, cmp = "ASC", ">"
@@ -93,8 +116,9 @@ func (s *Server) listMedia(w http.ResponseWriter, r *http.Request, u *User) (any
 	}
 	const limit = 45
 	rows, err := s.St.Query(fmt.Sprintf(`SELECT m.id,m.platform,m.kind,m.title,m.description,m.source_url,m.duration,m.width,m.height,m.size,
-		m.has_thumb,m.published_at,m.downloaded_at,m.favorite,c.id,c.platform,c.handle,c.name,c.url,c.avatar_at>0
-		FROM media m LEFT JOIN creators c ON c.id=m.creator_id WHERE %s ORDER BY %s %s,m.id %s LIMIT %d`,
+		m.has_thumb,m.published_at,m.downloaded_at,m.favorite,c.id,c.platform,c.handle,c.name,c.url,c.avatar_at>0,
+		m.brightness,m.contrast,(SELECT count(*) FROM media x WHERE x.parent_id=m.id),m.snap_at,p.id,p.title,p.has_thumb
+		FROM media m LEFT JOIN creators c ON c.id=m.creator_id LEFT JOIN media p ON p.id=m.parent_id WHERE %s ORDER BY %s %s,m.id %s LIMIT %d`,
 		strings.Join(where, " AND "), col, dir, dir, limit+1), args...)
 	if err != nil {
 		return nil, err
@@ -105,13 +129,19 @@ func (s *Server) listMedia(w http.ResponseWriter, r *http.Request, u *User) (any
 		m := &media{Files: []file{}}
 		var cid sql.NullInt64
 		var cp, ch, cn, cu sql.NullString
-		var ca sql.NullBool
+		var ca, ph sql.NullBool
+		var pid sql.NullInt64
+		var pt sql.NullString
 		if err := rows.Scan(&m.ID, &m.Platform, &m.Kind, &m.Title, &m.Description, &m.SourceURL, &m.Duration, &m.Width, &m.Height, &m.Size,
-			&m.HasThumb, &m.PublishedAt, &m.DownloadedAt, &m.Favorite, &cid, &cp, &ch, &cn, &cu, &ca); err != nil {
+			&m.HasThumb, &m.PublishedAt, &m.DownloadedAt, &m.Favorite, &cid, &cp, &ch, &cn, &cu, &ca,
+			&m.Brightness, &m.Contrast, &m.Snapshots, &m.SnapAt, &pid, &pt, &ph); err != nil {
 			return nil, err
 		}
 		if cid.Valid {
 			m.Creator = &creatorRef{cid.Int64, cp.String, ch.String, cn.String, cu.String, ca.Bool}
+		}
+		if pid.Valid {
+			m.Parent = &parentRef{pid.Int64, pt.String, ph.Bool}
 		}
 		items = append(items, m)
 	}
@@ -125,6 +155,11 @@ func (s *Server) listMedia(w http.ResponseWriter, r *http.Request, u *User) (any
 		at := l.DownloadedAt
 		if q.Get("sort") == "published" {
 			at = l.PublishedAt
+		} else if snaps {
+			at = 0
+			if l.Parent != nil {
+				at = l.Parent.ID
+			}
 		}
 		next = fmt.Sprintf("%d_%d", at, l.ID)
 	}
@@ -230,7 +265,7 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, u *User) (any
 			name += key[i:]
 		}
 	}
-	s.Fs.Serve(w, r, target, key, mime, name)
+	s.Fs.Serve(w, r, target, key, mime, name, r.URL.Query().Has("proxy"))
 	return raw{}, nil
 }
 
@@ -258,12 +293,13 @@ func (s *Server) listCreators(w http.ResponseWriter, r *http.Request, u *User) (
 	type row struct {
 		creatorRef
 		Count          int    `json:"count"`
+		Snapshots      int    `json:"snapshots"`
 		Latest         int64  `json:"latest"`
 		SubscriptionID *int64 `json:"subscription_id"`
 	}
-	rows, err := s.St.Query(`SELECT c.id,c.platform,c.handle,c.name,c.url,c.avatar_at>0,count(m.id),coalesce(max(m.downloaded_at),0),
+	rows, err := s.St.Query(`SELECT c.id,c.platform,c.handle,c.name,c.url,c.avatar_at>0,count(*) FILTER(WHERE m.snap_at IS NULL),count(m.snap_at),coalesce(max(m.downloaded_at) FILTER(WHERE m.snap_at IS NULL),0) latest,
 		(SELECT id FROM subscriptions s WHERE s.creator_id=c.id LIMIT 1)
-		FROM creators c JOIN media m ON m.creator_id=c.id WHERE c.user_id=? GROUP BY c.id ORDER BY max(m.downloaded_at) DESC`, u.ID)
+		FROM creators c JOIN media m ON m.creator_id=c.id WHERE c.user_id=? GROUP BY c.id ORDER BY latest DESC`, u.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -271,7 +307,7 @@ func (s *Server) listCreators(w http.ResponseWriter, r *http.Request, u *User) (
 	out := []row{}
 	for rows.Next() {
 		var x row
-		if err := rows.Scan(&x.ID, &x.Platform, &x.Handle, &x.Name, &x.URL, &x.HasAvatar, &x.Count, &x.Latest, &x.SubscriptionID); err != nil {
+		if err := rows.Scan(&x.ID, &x.Platform, &x.Handle, &x.Name, &x.URL, &x.HasAvatar, &x.Count, &x.Snapshots, &x.Latest, &x.SubscriptionID); err != nil {
 			return nil, err
 		}
 		out = append(out, x)
@@ -396,7 +432,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request, u *User) (any, e
 	err := s.St.QueryRow(`SELECT (SELECT count(*) FROM jobs WHERE user_id=?1 AND status IN('queued','running')),
 		(SELECT count(*) FROM jobs WHERE user_id=?1 AND status='failed'),
 		(SELECT count(*) FROM subscriptions WHERE user_id=?1 AND enabled=1 AND last_error<>''),
-		(SELECT coalesce(max(id),0) FROM media WHERE user_id=?1)`, u.ID).Scan(&active, &failed, &subErrors, &latest)
+		(SELECT coalesce(max(id),0) FROM media WHERE user_id=?1 AND snap_at IS NULL)`, u.ID).Scan(&active, &failed, &subErrors, &latest)
 	return map[string]any{"active": active, "failed": failed, "sub_errors": subErrors, "latest": latest}, err
 }
 

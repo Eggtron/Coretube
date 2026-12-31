@@ -277,8 +277,9 @@ func (s *Storage) Delete(ctx context.Context, target, key string) error {
 }
 
 // Serve answers a request for a stored file, with range support. A non-empty
-// download name makes it an attachment.
-func (s *Storage) Serve(w http.ResponseWriter, r *http.Request, target, key, mime, download string) {
+// download name makes it an attachment. With proxy set the file never comes
+// from the bucket's own address, whose pictures a page may show but not read.
+func (s *Storage) Serve(w http.ResponseWriter, r *http.Request, target, key, mime, download string, proxy bool) {
 	disp := ""
 	if download != "" {
 		disp = "attachment; filename*=UTF-8''" + url.PathEscape(download)
@@ -289,7 +290,7 @@ func (s *Storage) Serve(w http.ResponseWriter, r *http.Request, target, key, mim
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
-		if cfg.Direct {
+		if cfg.Direct && !proxy {
 			q := url.Values{"response-content-type": {mime}}
 			if disp != "" {
 				q.Set("response-content-disposition", disp)
@@ -344,6 +345,22 @@ func serve(w http.ResponseWriter, r *http.Request, mime, disp string, mod time.T
 		h.Set("Content-Disposition", disp)
 	}
 	http.ServeContent(w, r, "", mod, c)
+}
+
+// Source returns a path or a short-lived URL that ffprobe can read.
+func (s *Storage) Source(ctx context.Context, target, key string) (string, error) {
+	if target != S3 {
+		return s.path(key)
+	}
+	cl, cfg, err := s.s3()
+	if err != nil {
+		return "", err
+	}
+	u, err := cl.PresignedGetObject(ctx, cfg.Bucket, key, 10*time.Minute, nil)
+	if err != nil {
+		return "", err
+	}
+	return u.String(), nil
 }
 
 // Fetch copies a stored file to dst on the local disk.

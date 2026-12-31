@@ -26,6 +26,12 @@ export function clock(s: number): string {
   return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`
 }
 
+/** Like clock, with hundredths: "0:12,43" */
+export function stamp(s: number): string {
+  const c = Math.floor(Math.max(0, s || 0) * 100 + 1e-6)
+  return `${clock(Math.floor(c / 100))},${String(c % 100).padStart(2, '0')}`
+}
+
 export function interval(min: number): string {
   if (min % 1440 === 0) return min === 1440 ? 'täglich' : `alle ${min / 1440} Tage`
   if (min % 60 === 0) return min === 60 ? 'stündlich' : `alle ${min / 60} Std.`

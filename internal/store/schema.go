@@ -167,4 +167,16 @@ CREATE INDEX album_items_media ON album_items(media_id);
 	) WITHOUT ROWID;
 	INSERT OR IGNORE INTO deleted SELECT j.user_id,j.platform,s.ext_id FROM jobs j JOIN seen s ON s.subscription_id=j.subscription_id
 	WHERE j.status='done' AND j.media_id IS NULL AND instr(j.url,s.ext_id)>0`,
+	// Snapshots are pictures taken from a video (parent) at a time in seconds.
+	// snap_at stays when the video goes. brightness and contrast: how to show it.
+	`ALTER TABLE media ADD COLUMN parent_id INTEGER REFERENCES media(id) ON DELETE SET NULL;
+	ALTER TABLE media ADD COLUMN snap_at REAL;
+	ALTER TABLE media ADD COLUMN brightness REAL NOT NULL DEFAULT 1;
+	ALTER TABLE media ADD COLUMN contrast REAL NOT NULL DEFAULT 1;
+	CREATE INDEX media_parent ON media(parent_id) WHERE parent_id IS NOT NULL`,
+	// SQLite hands out the id of a deleted last row again, but browsers keep
+	// files and thumbnails by id.
+	`CREATE TABLE last_ids(name TEXT PRIMARY KEY, id INTEGER NOT NULL) WITHOUT ROWID;
+	INSERT INTO last_ids SELECT 'media',coalesce(max(id),0) FROM media;
+	INSERT INTO last_ids SELECT 'media_files',coalesce(max(id),0) FROM media_files`,
 }

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { post, type Media } from '../lib/api'
-  import { ago, clock, platformName } from '../lib/format'
+  import { ago, clock, platformName, stamp } from '../lib/format'
+  import { look } from '../lib/frames'
   import { app, attempt, go } from '../lib/app.svelte'
   import Avatar from './Avatar.svelte'
   import Heart from '@lucide/svelte/icons/heart'
@@ -11,10 +12,12 @@
   import Volume from '@lucide/svelte/icons/volume-2'
   import VolumeX from '@lucide/svelte/icons/volume-x'
   import Maximize from '@lucide/svelte/icons/maximize'
+  import Camera from '@lucide/svelte/icons/camera'
+  import Scan from '@lucide/svelte/icons/scan-search'
   import Play from '@lucide/svelte/icons/play'
 
-  let { m, active, muted = $bindable(), onalbum, ondelete, onleave }: {
-    m: Media; active: boolean; muted: boolean; onalbum: () => void; ondelete: () => void; onleave: (then: () => void) => void
+  let { m, active, muted = $bindable(), onalbum, ondelete, onleave, onstudio }: {
+    m: Media; active: boolean; muted: boolean; onalbum: () => void; ondelete: () => void; onleave: (then: () => void) => void; onstudio: (file: number, at: number) => void
   } = $props()
 
   const visuals = $derived(m.files.filter((f) => f.kind !== 'audio'))
@@ -101,7 +104,7 @@
             <img class="veil veil-full" src="/api/files/{f.id}" alt={m.title} loading={i === 0 ? 'eager' : 'lazy'} />
           {:else if i === cx}
             <!-- svelte-ignore a11y_media_has_caption -->
-            <video class="veil veil-full" bind:this={video} src="/api/files/{f.id}" poster={m.has_thumb && i === 0 ? `/api/thumbs/${m.id}` : undefined} playsinline loop={m.duration < 120} preload={active ? 'auto' : 'metadata'} {...events}></video>
+            <video class="veil veil-full" style:--look={look(m)} bind:this={video} src="/api/files/{f.id}" poster={m.has_thumb && i === 0 ? `/api/thumbs/${m.id}` : undefined} playsinline loop={m.duration < 120} preload={active ? 'auto' : 'metadata'} {...events}></video>
           {/if}
         </div>
       {/each}
@@ -116,6 +119,7 @@
 
 <div class="actions">
   {#if player}<button onclick={() => (muted = !muted)} aria-label={muted ? 'Ton an' : 'Ton aus'}>{#if muted}<VolumeX />{:else}<Volume />{/if}</button>{/if}
+  {#if visuals[cx]?.kind === 'video'}<button onclick={() => onstudio(visuals[cx].id, video?.currentTime ?? 0)} aria-label="Einzelbilder, Zoom und Helligkeit"><Scan /></button>{/if}
   <button onclick={favorite} aria-label="Favorit" aria-pressed={m.favorite}><Heart fill={m.favorite ? 'var(--accent)' : 'none'} color={m.favorite ? 'var(--accent)' : 'currentColor'} /></button>
   <button onclick={onalbum} aria-label="Zu Album"><FolderPlus /></button>
   <button onclick={save} aria-label="Auf das Gerät laden"><Download /></button>
@@ -130,7 +134,14 @@
     <button class="row who" onclick={() => onleave(() => go(`/creator/${c.id}`))}><Avatar id={c.id} name={c.name} has={c.has_avatar} size={36} /><b class="cut">{c.name}</b></button>
   {/if}
   <button class="text" class:open onclick={() => (open = !open)} aria-expanded={open}>{open ? m.description || m.title : m.title}</button>
-  <p class="small dim">{platformName[m.platform]}{m.source_url ? '' : ' · Eigener Upload'} · {ago(m.published_at)}</p>
+  <p class="small dim">{platformName[m.platform]}{m.source_url || m.snap_at !== null ? '' : ' · Eigener Upload'} · {ago(m.published_at)}</p>
+  {#if m.snap_at !== null}
+    {@const p = m.parent}
+    {#if p}<button class="origin" onclick={() => onleave(() => { app.open = { id: p.id, at: m.snap_at! }; go('/video/' + p.id) })}><Camera size={16} /><span class="cut">Snapshot bei {stamp(m.snap_at)} · Im Video zeigen</span></button>
+    {:else}<p class="small dim">Snapshot bei {stamp(m.snap_at)} · Video gelöscht</p>{/if}
+  {:else if m.snapshots}
+    <button class="origin" onclick={() => onleave(() => go('/video/' + m.id))}><Camera size={16} />{m.snapshots === 1 ? '1 Snapshot' : `${m.snapshots} Snapshots`}</button>
+  {/if}
   {#if player && duration > 0 && Number.isFinite(duration)}
     <div class="seek"><span>{clock(time)}</span><input type="range" min="0" max={duration} step="0.1" value={time} aria-label="Position" oninput={(e) => { player!.currentTime = Number(e.currentTarget.value) }} /><span>{clock(duration)}</span></div>
   {/if}
@@ -153,7 +164,9 @@
   .who { justify-self: start; max-width: 100%; }
   .text { text-align: left; font-size: 0.94rem; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
   .text.open { display: block; max-height: 40dvh; overflow-y: auto; white-space: pre-wrap; }
+  .origin { justify-self: start; max-width: 100%; display: flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 12px; border-radius: 18px; background: rgb(255 255 255 / 0.18); font-size: 0.84rem; font-weight: 600; }
   .dim { opacity: 0.75; }
   .seek { display: flex; align-items: center; gap: 10px; font-size: 0.78rem; font-variant-numeric: tabular-nums; margin-right: -48px; }
+  @media (max-height: 560px) { .actions { grid-auto-flow: column; grid-template-rows: repeat(4, 48px); bottom: calc(var(--bottom) + 64px); } }
   .seek input { flex: 1; min-width: 0; accent-color: var(--accent); height: 28px; }
 </style>

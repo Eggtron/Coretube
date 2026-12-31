@@ -44,7 +44,7 @@
 {:else if app.user}
   <main>
     {#if parts[0] === 'library'}<Library />
-    {:else if parts[0] === 'album' || parts[0] === 'creator' || parts[0] === 'favorites'}
+    {:else if parts[0] === 'album' || parts[0] === 'creator' || parts[0] === 'video' || parts[0] === 'favorites'}
       {#key app.path}<Collection kind={parts[0]} id={Number(parts[1] ?? 0)} />{/key}
     {:else if parts[0] === 'subs'}<Subs />
     {:else if parts[0] === 'downloads'}<Downloads />

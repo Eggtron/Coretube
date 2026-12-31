@@ -101,6 +101,7 @@ textarea { resize: vertical; font-size: 0.85rem; }
 @media (prefers-reduced-motion: reduce) { * { animation-duration: 0.01ms !important; transition: none !important; scroll-behavior: auto !important; } }
 
 /* NSFW switch: index.html starts with the class, so nothing shows before it. */
+.veil { filter: var(--look, none); }
 .veiled .veil { filter: blur(28px); }
-.veiled .veil.veil-full { filter: blur(48px); }
+.veiled .veil.veil-full { filter: var(--look, brightness(1)) blur(48px); }
 .veiled .veil.veil-tiny { filter: blur(9px); clip-path: circle(50%); }

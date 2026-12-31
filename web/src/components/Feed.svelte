@@ -2,7 +2,7 @@
   import { untrack, type Snippet } from 'svelte'
   import { get, post, type CreatorRow, type Media } from '../lib/api'
   import { app, attempt, feeds, forget } from '../lib/app.svelte'
-  import { ago, clock, platformName } from '../lib/format'
+  import { ago, clock, platformName, stamp } from '../lib/format'
   import Avatar from './Avatar.svelte'
   import Sheet from './Sheet.svelte'
   import Viewer from './Viewer.svelte'
@@ -13,6 +13,7 @@
   import Sliders from '@lucide/svelte/icons/sliders-horizontal'
   import Grid from '@lucide/svelte/icons/grid-3x3'
   import Rows from '@lucide/svelte/icons/rows-3'
+  import Camera from '@lucide/svelte/icons/camera'
   import Heart from '@lucide/svelte/icons/heart'
   import Layers from '@lucide/svelte/icons/layers'
   import Music from '@lucide/svelte/icons/music'
@@ -25,7 +26,7 @@
   // `base` fixes part of the filter, e.g. { album: 3 }.
   let { base = {}, id, header, strip = false, empty }: { base?: Record<string, string | number>; id: string; header: Snippet; strip?: boolean; empty: Snippet } = $props()
 
-  const blank = { q: '', platform: '', kind: '', creator: '', sort: 'downloaded', dir: 'desc' }
+  const blank = { q: '', platform: '', kind: '', creator: '', sort: 'downloaded', dir: untrack(() => (base.video ? 'asc' : 'desc')) } // a video first, then its snapshots
   // svelte-ignore state_referenced_locally
   const key = 'filter:' + id
   let f = $state({ ...blank, ...JSON.parse(sessionStorage.getItem(key) ?? '{}') })
@@ -100,6 +101,14 @@
     return () => { removeEventListener('scroll', s); o.disconnect() }
   })
 
+  // A snapshot's "show in video" leads here.
+  $effect(() => {
+    if (!app.open || !loaded || loading) return
+    const i = items.findIndex((m) => m.id === app.open!.id)
+    if (i >= 0) viewing = i
+    else app.open = null
+  })
+
   function reload() {
     scrollTo({ top: 0 })
     feeds.clear()
@@ -134,8 +143,11 @@
     done()
   }
 
+  let snaps = app.snaps
   function closed(i: number) {
     viewing = null
+    if (snaps !== app.snaps && (base.video || f.kind === 'snapshot')) load()
+    snaps = app.snaps
     document.querySelector(`[data-i="${i}"]`)?.scrollIntoView({ block: 'nearest' })
   }
 </script>
@@ -145,7 +157,7 @@
     {@render header()}
     <button class="icon" onclick={() => { searching = !searching; if (!searching) f.q = '' }} aria-label="Suchen" aria-pressed={searching}><Search size={21} /></button>
     <button class="icon" onclick={() => { view = view === 'grid' ? 'list' : 'grid'; localStorage.setItem('view', view) }} aria-label={view === 'grid' ? 'Große Ansicht' : 'Rasteransicht'}>{#if view === 'grid'}<Rows size={21} />{:else}<Grid size={21} />{/if}</button>
-    <button class="icon" onclick={() => (sorting = true)} aria-label="Sortieren und filtern"><Sliders size={21} color={filtered || f.sort !== 'downloaded' || f.dir !== 'desc' ? 'var(--accent)' : 'currentColor'} /></button>
+    <button class="icon" onclick={() => (sorting = true)} aria-label="Sortieren und filtern"><Sliders size={21} color={filtered || f.sort !== 'downloaded' || f.dir !== blank.dir ? 'var(--accent)' : 'currentColor'} /></button>
     {#if strip}<TopActions />{:else}<Veil />{/if}
   </div>
 
@@ -164,20 +176,30 @@
     </div>
   {/if}
 
+  {#if base.creator}
+    <div class="chips kinds">
+      {#each [['', 'Alle'], ['video', 'Videos'], ['image', 'Bilder'], ['snapshot', 'Snapshots']] as [k, n]}<button class="chip" class:on={f.kind === k} aria-pressed={f.kind === k} onclick={() => (f.kind = k)}>{n}</button>{/each}
+    </div>
+  {/if}
+
   {#if fresh}<button class="btn primary small new" onclick={reload}>Neue Downloads anzeigen</button>{/if}
 
   {#if loaded && !items.length && !loading}
     <div class="empty">
-      {#if filtered}<p>Nichts gefunden.</p><button class="btn" onclick={() => (f = { ...blank })}>Filter zurücksetzen</button>{:else}{@render empty()}{/if}
+      {#if f.kind === 'snapshot' && !f.q}<p>Noch keine Snapshots. Öffne ein Video und tippe rechts auf die Lupe, um einzelne Bilder zu speichern.</p>{:else if filtered}<p>Nichts gefunden.</p><button class="btn" onclick={() => (f = { ...blank })}>Filter zurücksetzen</button>{:else}{@render empty()}{/if}
     </div>
   {/if}
 
   <div class={view}>
     {#each items as m, i (m.id)}
+      {#if f.kind === 'snapshot' && (i === 0 || items[i - 1].parent?.id !== m.parent?.id)}
+        {#if m.parent}<a class="from" href="/video/{m.parent.id}">{#if m.parent.has_thumb}<img class="veil" src="/api/thumbs/{m.parent.id}" alt="" loading="lazy" />{/if}<span class="grow"><span class="small muted">Aus dem Video</span><b class="cut">{m.parent.title || 'Ohne Titel'}</b></span></a>
+        {:else}<p class="from small muted">Video gelöscht</p>{/if}
+      {/if}
       <button class="tile" data-i={i} class:sel={picked.includes(m.id)} aria-label={m.title || 'Medium öffnen'} onpointerdown={() => down(m)} onpointerup={() => clearTimeout(press)} onpointercancel={() => clearTimeout(press)} onpointerleave={() => clearTimeout(press)} oncontextmenu={(e) => e.preventDefault()} onclick={() => click(i)}>
         <span class="pic" style:aspect-ratio={view === 'list' && m.width ? `${Math.max(0.8, m.width / m.height)}` : undefined}>
           {#if m.has_thumb}<img class="veil" src="/api/thumbs/{m.id}" alt="" loading="lazy" draggable="false" />{:else}<Music size={30} />{/if}
-          <span class="badge">{#if m.kind === 'gallery'}<Layers size={14} />{:else if m.kind === 'audio'}<Music size={14} />{/if}{#if m.duration && m.kind !== 'gallery'}{clock(m.duration)}{/if}</span>
+          <span class="badge">{#if m.snap_at !== null}<Camera size={14} />{stamp(m.snap_at)}{:else if m.kind === 'gallery'}<Layers size={14} />{:else if m.kind === 'audio'}<Music size={14} />{/if}{#if m.duration && m.kind !== 'gallery'}{clock(m.duration)}{/if}</span>
           {#if m.favorite}<span class="fav"><Heart size={14} fill="currentColor" /></span>{/if}
           {#if picked.includes(m.id)}<span class="mark"><CheckCircle size={28} /></span>{/if}
         </span>
@@ -215,7 +237,7 @@
         <label class="field"><span>Sortieren nach</span><select bind:value={f.sort}><option value="downloaded">Download</option><option value="published">Veröffentlichung</option></select></label>
         <label class="field"><span>Reihenfolge</span><select bind:value={f.dir}><option value="desc">Neueste zuerst</option><option value="asc">Älteste zuerst</option></select></label>
         <label class="field"><span>Plattform</span><select bind:value={f.platform}><option value="">Alle</option>{#each Object.entries(platformName) as [k, n]}<option value={k}>{n}</option>{/each}</select></label>
-        <label class="field"><span>Art</span><select bind:value={f.kind}><option value="">Alle</option><option value="video">Videos</option><option value="image">Bilder</option><option value="audio">Audio</option></select></label>
+        <label class="field"><span>Art</span><select bind:value={f.kind}><option value="">Alle</option><option value="video">Videos</option><option value="image">Bilder</option><option value="audio">Audio</option><option value="snapshot">Snapshots</option></select></label>
       </div>
       {#if strip}
         <label class="field"><span>Profil</span><select bind:value={f.creator}><option value="">Alle</option>{#each [...creators].sort((a, b) => a.name.localeCompare(b.name)) as c}<option value={String(c.id)}>{c.name} ({c.count})</option>{/each}</select></label>
@@ -230,6 +252,10 @@
 {/if}
 
 <style>
+  .kinds { padding-block: 4px 12px; }
+  .from { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; min-height: 56px; margin: 0; padding: 12px 13px 6px; text-decoration: none; }
+  .from img { width: 36px; height: 48px; object-fit: cover; border-radius: 6px; flex: none; clip-path: inset(0 round 6px); }
+  .from b, .from .small { display: block; }
   .search { margin: 4px 0 10px; }
   .people { gap: 12px; padding-block: 6px 12px; }
   .person { flex: none; width: 66px; display: grid; justify-items: center; gap: 4px; }

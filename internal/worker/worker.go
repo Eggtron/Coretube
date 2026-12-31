@@ -329,6 +329,10 @@ func (w *Worker) save(ctx context.Context, j *store.Job, res *platform.Result, d
 	if published == 0 {
 		published = store.Now()
 	}
+	var parent, snapAt any
+	if res.Parent != 0 {
+		parent, snapAt = res.Parent, res.SnapAt
+	}
 	var id int64
 	var old []stored
 	err := w.St.Tx(func(tx *sql.Tx) error {
@@ -337,13 +341,20 @@ func (w *Worker) save(ctx context.Context, j *store.Job, res *platform.Result, d
 		if err != nil {
 			return err
 		}
-		err = tx.QueryRow(`INSERT INTO media(user_id,creator_id,subscription_id,platform,ext_id,mode,kind,title,description,source_url,
-			duration,width,height,size,has_thumb,published_at,downloaded_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		fresh := func(table string) (n int64, err error) { // never used before
+			err = tx.QueryRow("UPDATE last_ids SET id=id+1 WHERE name=? RETURNING id", table).Scan(&n)
+			return
+		}
+		if id, err = fresh("media"); err != nil {
+			return err
+		}
+		err = tx.QueryRow(`INSERT INTO media(id,user_id,creator_id,subscription_id,platform,ext_id,mode,kind,title,description,source_url,
+			duration,width,height,size,has_thumb,published_at,downloaded_at,parent_id,snap_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(user_id,platform,ext_id,mode) DO UPDATE SET kind=excluded.kind,title=excluded.title,description=excluded.description,
 			duration=excluded.duration,width=excluded.width,height=excluded.height,size=excluded.size,has_thumb=excluded.has_thumb,
 			subscription_id=coalesce(subscription_id,excluded.subscription_id)
-			RETURNING id`, j.UserID, creator, j.SubscriptionID, j.Platform, res.ExtID, j.Mode, kind, res.Title, res.Description, res.URL,
-			dur, lead.Width, lead.Height, size, hasThumb, published, store.Now()).Scan(&id)
+			RETURNING id`, id, j.UserID, creator, j.SubscriptionID, j.Platform, res.ExtID, j.Mode, kind, res.Title, res.Description, res.URL,
+			dur, lead.Width, lead.Height, size, hasThumb, published, store.Now(), parent, snapAt).Scan(&id)
 		if err != nil {
 			return err
 		}
@@ -364,8 +375,12 @@ func (w *Worker) save(ctx context.Context, j *store.Job, res *platform.Result, d
 			return err
 		}
 		for i, f := range files {
-			if _, err := tx.Exec("INSERT INTO media_files(media_id,idx,kind,storage,key,mime,size,width,height) VALUES(?,?,?,?,?,?,?,?,?)",
-				id, i, f.Kind, f.target, f.key, f.Mime, f.Size, f.Width, f.Height); err != nil {
+			fid, err := fresh("media_files")
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec("INSERT INTO media_files(id,media_id,idx,kind,storage,key,mime,size,width,height) VALUES(?,?,?,?,?,?,?,?,?,?)",
+				fid, id, i, f.Kind, f.target, f.key, f.Mime, f.Size, f.Width, f.Height); err != nil {
 				return err
 			}
 		}
@@ -415,7 +430,7 @@ func (w *Worker) DeleteMedia(ctx context.Context, userID int64, ids []int64, rem
 			}
 		}
 		if remember {
-			if _, err := w.St.Exec("INSERT OR IGNORE INTO deleted SELECT user_id,platform,ext_id FROM media WHERE id=? AND user_id=?", id, userID); err != nil {
+			if _, err := w.St.Exec("INSERT OR IGNORE INTO deleted SELECT user_id,platform,ext_id FROM media WHERE id=? AND user_id=? AND snap_at IS NULL", id, userID); err != nil {
 				return err
 			}
 		}
