@@ -30,6 +30,7 @@ type file struct {
 	Size   int64  `json:"size"`
 	Width  int    `json:"width"`
 	Height int    `json:"height"`
+	AI     bool   `json:"ai"`
 }
 
 type media struct {
@@ -170,7 +171,7 @@ func (s *Server) listMedia(w http.ResponseWriter, r *http.Request, u *User) (any
 		ids = append(ids, m.ID)
 	}
 	if len(ids) > 0 {
-		fr, err := s.St.Query("SELECT media_id,id,kind,mime,size,width,height FROM media_files WHERE media_id IN(?"+strings.Repeat(",?", len(ids)-1)+") ORDER BY media_id,idx", ids...)
+		fr, err := s.St.Query("SELECT media_id,id,kind,mime,size,width,height,ai FROM media_files WHERE media_id IN(?"+strings.Repeat(",?", len(ids)-1)+") ORDER BY media_id,idx", ids...)
 		if err != nil {
 			return nil, err
 		}
@@ -178,7 +179,7 @@ func (s *Server) listMedia(w http.ResponseWriter, r *http.Request, u *User) (any
 		for fr.Next() {
 			var mid int64
 			var f file
-			if err := fr.Scan(&mid, &f.ID, &f.Kind, &f.Mime, &f.Size, &f.Width, &f.Height); err != nil {
+			if err := fr.Scan(&mid, &f.ID, &f.Kind, &f.Mime, &f.Size, &f.Width, &f.Height, &f.AI); err != nil {
 				return nil, err
 			}
 			byID[mid].Files = append(byID[mid].Files, f)

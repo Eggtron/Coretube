@@ -28,6 +28,8 @@ COPY --from=deno /deno /usr/local/bin/deno
 # into /data/engines and picks whichever version is newer.
 RUN pip install --no-cache-dir --target /opt/engines/yt-dlp "yt-dlp[default,curl-cffi]" \
  && pip install --no-cache-dir --target /opt/engines/gallery-dl gallery-dl
+# Runs the AI that sharpens snapshots, on the processor.
+RUN pip install --no-cache-dir --target /opt/engines/ai onnxruntime==1.32.0 numpy==2.6.0 pillow==13.0.0
 COPY --from=app /coretube /usr/local/bin/coretube
 RUN useradd --uid 1000 --create-home coretube && install -d -o coretube -g coretube /data
 USER coretube

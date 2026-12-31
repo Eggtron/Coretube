@@ -7,6 +7,7 @@ Selbst gehostete Mediensammlung: Profilen auf YouTube, TikTok und Instagram folg
 - **Einzelne Links** laden: Video, ohne Ton oder nur Ton; Fotostrecken samt Musik
 - **Feed** nach Profil, Plattform und Art filtern, sortieren, durchsuchen; Vollbildansicht zum Wischen
 - **Einzelbild-Modus**: Videos Bild für Bild ansehen, vergrößern, aufhellen, schärfen, entrauschen und Snapshots speichern, die mit ihrem Video verknüpft bleiben
+- **KI-Schärfung für Snapshots**: bis zu 4× größer mit Real-ESRGAN, Gesichter mit GFPGAN. Läuft nur auf dem eigenen Server, ohne Grafikkarte. Das Original bleibt erhalten. Braucht für Gesichter etwa 1 GB freien Arbeitsspeicher und lädt dafür einmalig 340 MB nach `/data/ai`
 - **Alben und Favoriten**, auch für mehrere Medien auf einmal
 - **Speicher** auf dem Server oder in S3 (z. B. Hetzner), mit Verbindungstest und Umzug in beide Richtungen
 - **Anmeldung** mit Passwort, 2FA (TOTP) und Passkeys; mehrere Benutzer mit getrennten Sammlungen
@@ -71,3 +72,7 @@ pip install --target engines/yt-dlp "yt-dlp[default,curl-cffi]" && pip install -
 ```
 
 Für die Oberfläche mit Live-Reload zusätzlich `npm run dev` in `web`. Prüfen mit `go test ./...` und `npm run check`.
+
+## Mitgelieferte Netze
+
+`internal/ai/files/upscale.onnx` ist [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (realesr-general-x4v3, BSD-3-Clause, © Xintao Wang), `faces.onnx` ist [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) (MIT). [GFPGAN](https://github.com/TencentARC/GFPGAN) 1.4 wird bei Bedarf geladen und auf seine Prüfsumme geprüft; für die Lizenz siehe dort.

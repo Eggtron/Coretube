@@ -5,6 +5,7 @@
   import { applyLook, autoBrightness, evenly, frameAt, inside, loadFrames, look } from '../lib/frames'
   import { Enhancer } from '../lib/enhance'
   import { distance, sharpness } from '../lib/stack'
+  import { Zoom } from '../lib/zoom.svelte'
   import { upload } from '../lib/upload'
   import Veil from './Veil.svelte'
   import ArrowLeft from '@lucide/svelte/icons/arrow-left'
@@ -28,7 +29,6 @@
   let video: HTMLVideoElement
   let canvas: HTMLCanvasElement
   let root: HTMLElement
-  let stage: HTMLElement
   let ready = $state(false)
   let failed = $state(false)
   let paused = $state(true)
@@ -196,7 +196,7 @@
     let lo = at, hi = at
     while (lo > 0 && at - lo < 15 && times[at] - times[lo - 1] <= 0.5) lo--
     while (hi < times.length - 1 && hi - at < 15 && times[hi + 1] - times[at] <= 0.5) hi++
-    const a = area(), k = Math.min(1, 960 / Math.max(a.w, a.h))
+    const a = zoom.area(), k = Math.min(1, 960 / Math.max(a.w, a.h))
     const found: { score: number; tiny: Uint8ClampedArray }[] = []
     job = { label: 'Suche', at, done: 0, total: hi - lo + 1 }
     for (let i = lo; i <= hi; i++) {
@@ -253,71 +253,9 @@
 
   // --- Zoom ---
 
-  const MAX = 16
-  let sw = $state(0), sh = $state(0), vw = $state(0), vh = $state(0)
-  let raw = $state({ z: 1, x: 0, y: 0 })
-  const fit = $derived(vw && vh ? Math.min(sw / vw, sh / vh) : 0)
-  const bw = $derived(vw * fit), bh = $derived(vh * fit)
-  const keep = (at: number, size: number, room: number) => (size <= room ? (room - size) / 2 : Math.min(0, Math.max(room - size, at)))
-  // Always covers the stage or sits in its middle, also after turning the phone.
-  const view = $derived({ z: raw.z, x: keep(raw.x, bw * raw.z, sw), y: keep(raw.y, bh * raw.z, sh) })
-  const zoomed = $derived(view.z > 1.01)
-  /** The part of the video in view, in its own pixels. */
-  function area() {
-    if (!zoomed) return { x: 0, y: 0, w: vw, h: vh }
-    const s = fit * view.z
-    const x = Math.max(0, Math.round(-view.x / s)), y = Math.max(0, Math.round(-view.y / s))
-    return { x, y, w: Math.max(1, Math.min(vw - x, Math.round(sw / s))), h: Math.max(1, Math.min(vh - y, Math.round(sh / s))) }
-  }
-
-  function zoom(z: number, px = sw / 2, py = sh / 2) {
-    z = Math.min(MAX, Math.max(1, z))
-    const k = z / view.z
-    raw = { z, x: px - (px - view.x) * k, y: py - (py - view.y) * k }
-  }
-
-  const fingers = new Map<number, { x: number; y: number }>()
-  let tapped = { t: 0, x: 0, y: 0 }
-  let travelled = 0
-  const local = (e: PointerEvent | WheelEvent) => { const r = stage.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top } }
-  const grip = () => {
-    const [a, b = a] = [...fingers.values()]
-    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) }
-  }
-  function down(e: PointerEvent) {
-    if (e.button) return
-    stage.setPointerCapture(e.pointerId)
-    if (!fingers.size) travelled = 0
-    fingers.set(e.pointerId, local(e))
-    if (fingers.size > 1) travelled = 99
-  }
-  function move(e: PointerEvent) {
-    if (!fingers.has(e.pointerId) || fingers.size > 2) return
-    const a = grip()
-    fingers.set(e.pointerId, local(e))
-    const b = grip()
-    travelled += Math.hypot(b.x - a.x, b.y - a.y)
-    const z = a.d > 10 && b.d > 10 ? Math.min(MAX, Math.max(1, view.z * (b.d / a.d))) : view.z
-    const k = z / view.z
-    raw = { z, x: b.x - (a.x - view.x) * k, y: b.y - (a.y - view.y) * k }
-  }
-  function up(e: PointerEvent) {
-    if (!fingers.delete(e.pointerId) || e.type !== 'pointerup' || travelled > 10) return
-    const p = local(e), t = e.timeStamp
-    if (t - tapped.t < 320 && Math.hypot(p.x - tapped.x, p.y - tapped.y) < 40) {
-      zoom(zoomed ? 1 : 3, p.x, p.y)
-      tapped.t = 0
-    } else tapped = { t, ...p }
-  }
-  $effect(() => {
-    const wheel = (e: WheelEvent) => {
-      e.preventDefault()
-      const p = local(e)
-      zoom(view.z * Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.002)), p.x, p.y)
-    }
-    stage.addEventListener('wheel', wheel, { passive: false })
-    return () => stage.removeEventListener('wheel', wheel)
-  })
+  const zoom = new Zoom()
+  const vw = $derived(zoom.vw), vh = $derived(zoom.vh)
+  const zoomed = $derived(zoom.zoomed)
 
   // --- Brightness ---
 
@@ -357,7 +295,7 @@
       video.pause()
       await settled()
       render()
-      const { x, y, w, h } = part ? area() : { x: 0, y: 0, w: vw, h: vh }
+      const { x, y, w, h } = part ? zoom.area() : { x: 0, y: 0, w: vw, h: vh }
       const when = times[index]
       const c = document.createElement('canvas')
       c.width = w; c.height = h
@@ -394,9 +332,9 @@
     else if (k === ' ' && (e.target as HTMLElement).tagName !== 'BUTTON') toggle()
     else if (!slider && k === 'ArrowLeft') e.shiftKey ? jump(-1) : step(-1)
     else if (!slider && k === 'ArrowRight') e.shiftKey ? jump(1) : step(1)
-    else if (k === '+') zoom(view.z * 1.5)
-    else if (k === '-') zoom(view.z / 1.5)
-    else if (k === '0') zoom(1)
+    else if (k === '+') zoom.to(zoom.view.z * 1.5)
+    else if (k === '-') zoom.to(zoom.view.z / 1.5)
+    else if (k === '0') zoom.to(1)
     else if (k === 's') { if (!e.repeat) snapshot() }
     else return
     e.preventDefault()
@@ -422,16 +360,15 @@
     <Veil />
   </div>
 
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="stage" bind:this={stage} bind:clientWidth={sw} bind:clientHeight={sh} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up}>
+  <div class="stage" use:zoom.attach bind:clientWidth={zoom.sw} bind:clientHeight={zoom.sh}>
     <!-- svelte-ignore a11y_media_has_caption -->
     <video bind:this={video} class="veil veil-full" style:--look={compare ? undefined : look(m)} src="/api/files/{file}?proxy" playsinline preload="auto" muted={muted || speed < 1}
-      style:width="{bw}px" style:height="{bh}px" style:transform="translate({view.x}px, {view.y}px) scale({view.z})"
-      onloadedmetadata={() => { vw = video.videoWidth; vh = video.videoHeight }} onloadeddata={opened} onseeked={seeked}
+      style:width="{zoom.bw}px" style:height="{zoom.bh}px" style:transform={zoom.transform}
+      onloadedmetadata={() => { zoom.vw = video.videoWidth; zoom.vh = video.videoHeight }} onloadeddata={opened} onseeked={seeked}
       ontimeupdate={() => { if (!exact && !video.paused) index = frameAt(times, video.currentTime) }}
       onplay={() => (paused = false)} onpause={() => (paused = true)} onerror={() => (failed = true)}></video>
     <canvas bind:this={canvas} class="veil veil-full" hidden={!enhanced || compare} style:--look={look(m)}
-      style:width="{bw}px" style:height="{bh}px" style:transform="translate({view.x}px, {view.y}px) scale({view.z})"></canvas>
+      style:width="{zoom.bw}px" style:height="{zoom.bh}px" style:transform={zoom.transform}></canvas>
     {#if failed}<p class="fail">Dieses Video kann der Browser nicht abspielen.</p>{:else if !ready}<p class="fail">Lädt …</p>{/if}
     {#key flash}{#if flash}<div class="flash"></div>{/if}{/key}
   </div>
@@ -475,9 +412,9 @@
       <button class="pill" class:on={tuning === 'light'} class:set={look(m)} onclick={() => (tuning = tuning === 'light' ? '' : 'light')} aria-expanded={tuning === 'light'} aria-label="Helligkeit"><Sun size={18} /></button>
       <button class="pill" class:on={tuning === 'sharp'} class:set={enhanced} onclick={() => (tuning = tuning === 'sharp' ? '' : 'sharp')} aria-expanded={tuning === 'sharp'} aria-label="Schärfe"><Sparkles size={18} /></button>
       <span class="pill zoom">
-        <button onclick={() => zoom(view.z / 1.5)} disabled={!zoomed} aria-label="Verkleinern"><ZoomOut size={18} /></button>
-        <button class="z" onclick={() => zoom(zoomed ? 1 : 3)} aria-label="Zoom {view.z.toFixed(1)}-fach, umschalten">{view.z.toLocaleString('de', { maximumFractionDigits: 1 })}×</button>
-        <button onclick={() => zoom(view.z * 1.5)} disabled={view.z >= MAX} aria-label="Vergrößern"><ZoomIn size={18} /></button>
+        <button onclick={() => zoom.to(zoom.view.z / 1.5)} disabled={!zoomed} aria-label="Verkleinern"><ZoomOut size={18} /></button>
+        <button class="z" onclick={() => zoom.to(zoomed ? 1 : 3)} aria-label="Zoom {zoom.view.z.toFixed(1)}-fach, umschalten">{zoom.view.z.toLocaleString('de', { maximumFractionDigits: 1 })}×</button>
+        <button onclick={() => zoom.to(zoom.view.z * 1.5)} disabled={zoom.view.z >= Zoom.MAX} aria-label="Vergrößern"><ZoomIn size={18} /></button>
       </span>
     </div>
     <div class="row">

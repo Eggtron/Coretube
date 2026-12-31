@@ -14,15 +14,18 @@
   import Maximize from '@lucide/svelte/icons/maximize'
   import Camera from '@lucide/svelte/icons/camera'
   import Scan from '@lucide/svelte/icons/scan-search'
+  import Wand from '@lucide/svelte/icons/wand-sparkles'
   import Play from '@lucide/svelte/icons/play'
 
   let { m, active, muted = $bindable(), onalbum, ondelete, onleave, onstudio }: {
     m: Media; active: boolean; muted: boolean; onalbum: () => void; ondelete: () => void; onleave: (then: () => void) => void; onstudio: (file: number, at: number) => void
   } = $props()
 
-  const visuals = $derived(m.files.filter((f) => f.kind !== 'audio'))
+  const visuals = $derived(m.files.filter((f) => f.kind !== 'audio').sort((a, b) => Number(b.ai) - Number(a.ai))) // the AI's version first
   const sound = $derived(m.files.find((f) => f.kind === 'audio'))
   let cx = $state(0) // position in a gallery
+  let strip = $state<HTMLElement>()
+  $effect(() => { if (visuals[0]?.ai) strip?.scrollTo({ left: 0, behavior: 'instant' }) }) // a new AI version comes into view
   let video = $state<HTMLVideoElement>()
   let audio = $state<HTMLAudioElement>()
   const player = $derived<HTMLMediaElement | undefined>(visuals[cx]?.kind === 'video' ? video : audio)
@@ -68,12 +71,13 @@
   }
 
   async function save() {
-    for (const f of m.files) {
+    const files = m.snap_at !== null ? [visuals[cx]] : m.files
+    for (const f of files) {
       const a = document.createElement('a')
       a.href = `/api/files/${f.id}?download`
       a.download = ''
       a.click()
-      if (m.files.length > 1) await new Promise((r) => setTimeout(r, 700))
+      if (files.length > 1) await new Promise((r) => setTimeout(r, 700))
     }
   }
 
@@ -97,7 +101,7 @@
   {#if visuals.length === 0}
     <img class="cover veil veil-full" src={m.has_thumb ? `/api/thumbs/${m.id}` : '/icon.svg'} alt="" />
   {:else}
-    <div class="strip" onscroll={(e) => (cx = Math.round(e.currentTarget.scrollLeft / e.currentTarget.clientWidth))}>
+    <div class="strip" bind:this={strip} onscroll={(e) => (cx = Math.round(e.currentTarget.scrollLeft / e.currentTarget.clientWidth))}>
       {#each visuals as f, i (f.id)}
         <div class="cell">
           {#if f.kind === 'image'}
@@ -115,11 +119,12 @@
   {#if failed}<p class="fail">Kann hier nicht abgespielt werden. Lade die Datei herunter oder wähle „Kompatibel“ als Videocodec.</p>{/if}
 </div>
 
-{#if visuals.length > 1}<div class="count">{cx + 1} / {visuals.length}</div>{/if}
+{#if visuals.length > 1}<div class="count">{visuals[0].ai ? (visuals[cx]?.ai ? 'KI' : 'Original') : `${cx + 1} / ${visuals.length}`}</div>{/if}
 
 <div class="actions">
   {#if player}<button onclick={() => (muted = !muted)} aria-label={muted ? 'Ton an' : 'Ton aus'}>{#if muted}<VolumeX />{:else}<Volume />{/if}</button>{/if}
-  {#if visuals[cx]?.kind === 'video'}<button onclick={() => onstudio(visuals[cx].id, video?.currentTime ?? 0)} aria-label="Einzelbilder, Zoom und Helligkeit"><Scan /></button>{/if}
+  {#if visuals[cx]?.kind === 'video'}<button onclick={() => onstudio(visuals[cx].id, video?.currentTime ?? 0)} aria-label="Einzelbilder, Zoom und Helligkeit"><Scan /></button>
+  {:else if visuals[cx]}<button onclick={() => onstudio(visuals[cx].id, 0)} aria-label={m.snap_at !== null ? 'Vergrößern und mit KI schärfen' : 'Vergrößern'}>{#if m.snap_at !== null}<Wand />{:else}<Scan />{/if}</button>{/if}
   <button onclick={favorite} aria-label="Favorit" aria-pressed={m.favorite}><Heart fill={m.favorite ? 'var(--accent)' : 'none'} color={m.favorite ? 'var(--accent)' : 'currentColor'} /></button>
   <button onclick={onalbum} aria-label="Zu Album"><FolderPlus /></button>
   <button onclick={save} aria-label="Auf das Gerät laden"><Download /></button>

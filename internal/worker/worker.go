@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/eggtron/coretube/internal/ai"
 	"github.com/eggtron/coretube/internal/platform"
 	"github.com/eggtron/coretube/internal/storage"
 	"github.com/eggtron/coretube/internal/store"
@@ -54,11 +55,17 @@ type Worker struct {
 	move     MoveState
 
 	importing sync.Mutex
+
+	AI        *ai.Service
+	enhMu     sync.Mutex
+	enhancing map[int64]*Enhancing
+	enhSlot   chan struct{}
 }
 
-func New(st *store.Store, pl *platform.Service, fs *storage.Storage, dataDir string) *Worker {
+func New(st *store.Store, pl *platform.Service, fs *storage.Storage, ai *ai.Service, dataDir string) *Worker {
 	w := &Worker{St: st, Pl: pl, Fs: fs, DataDir: dataDir,
-		running: map[int64]*live{}, checking: map[int64]bool{}, notNow: map[string]time.Time{}, listLock: map[string]*sync.Mutex{}}
+		running: map[int64]*live{}, checking: map[int64]bool{}, notNow: map[string]time.Time{}, listLock: map[string]*sync.Mutex{},
+		AI: ai, enhancing: map[int64]*Enhancing{}, enhSlot: make(chan struct{}, 1)}
 	for _, d := range platform.Defaults {
 		w.listLock[d.ID] = &sync.Mutex{}
 	}

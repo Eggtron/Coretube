@@ -23,7 +23,7 @@ func setup(t *testing.T, backfill int) (*Worker, *store.Subscription) {
 		}
 	}
 	st.Exec("UPDATE subscriptions SET backfill=?", backfill)
-	return New(st, nil, nil, t.TempDir()), sub(t, st)
+	return New(st, nil, nil, nil, t.TempDir()), sub(t, st)
 }
 
 func sub(t *testing.T, st *store.Store) *store.Subscription {

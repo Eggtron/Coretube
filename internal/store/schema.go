@@ -182,4 +182,6 @@ CREATE INDEX album_items_media ON album_items(media_id);
 	// How much the single frame view sharpens a video, from 0 to 1.
 	`ALTER TABLE media ADD COLUMN sharpness REAL NOT NULL DEFAULT 0;
 	ALTER TABLE media ADD COLUMN clarity REAL NOT NULL DEFAULT 0`,
+	// Set on the sharper version of a snapshot, which stands beside the original.
+	`ALTER TABLE media_files ADD COLUMN ai INTEGER NOT NULL DEFAULT 0`,
 }

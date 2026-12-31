@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
@@ -80,4 +82,42 @@ func (s *Server) addSnapshot(w http.ResponseWriter, r *http.Request, u *User) (a
 	}
 	id, err := s.Wk.Snapshot(s.Ctx, u.ID, pathID(r), in.Upload, in.At)
 	return map[string]int64{"id": id}, uploadError(err)
+}
+
+// enhance asks the AI for a sharper version of a snapshot.
+func (s *Server) enhance(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
+	in, err := body[struct{ Faces bool }](r)
+	if err != nil {
+		return nil, err
+	}
+	return nil, s.Wk.Enhance(u.ID, pathID(r), in.Faces)
+}
+
+func (s *Server) dropEnhanced(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
+	return nil, s.Wk.DropEnhanced(r.Context(), u.ID, pathID(r))
+}
+
+func (s *Server) enhancing(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
+	id := pathID(r)
+	var one int
+	if err := s.St.QueryRow("SELECT 1 FROM media WHERE id=? AND user_id=? AND snap_at IS NOT NULL", id, u.ID).Scan(&one); err != nil {
+		return nil, err
+	}
+	// First the state, then the file: once it says done, the file is there.
+	st := s.Wk.Enhancing(id)
+	if st == nil {
+		st = &worker.Enhancing{}
+	}
+	f := &file{}
+	err := s.St.QueryRow("SELECT id,kind,mime,size,width,height,ai FROM media_files WHERE media_id=? AND ai=1", id).
+		Scan(&f.ID, &f.Kind, &f.Mime, &f.Size, &f.Width, &f.Height, &f.AI)
+	if errors.Is(err, sql.ErrNoRows) {
+		f, err = nil, nil
+	}
+	return struct {
+		Available  bool  `json:"available"`
+		FacesReady bool  `json:"faces_ready"`
+		File       *file `json:"file"`
+		*worker.Enhancing
+	}{s.Wk.AI.Available(), s.Wk.AI.HasFaces(), f, st}, err
 }

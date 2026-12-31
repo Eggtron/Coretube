@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/eggtron/coretube/internal/ai"
 	"github.com/eggtron/coretube/internal/engine"
 	"github.com/eggtron/coretube/internal/platform"
 	"github.com/eggtron/coretube/internal/server"
@@ -68,7 +69,8 @@ func run() error {
 	}
 	eng := engine.New(filepath.Join(data, "engines"), env("ENGINES_DIR", "/opt/engines"), cache, st)
 	pl := &platform.Service{Engines: eng, St: st, TmpDir: tmp}
-	wk := worker.New(st, pl, files, data)
+	models := &ai.Service{Dir: filepath.Join(data, "ai"), Packages: filepath.Join(env("ENGINES_DIR", "/opt/engines"), "ai")}
+	wk := worker.New(st, pl, files, models, data)
 	srv := &server.Server{St: st, Fs: files, Pl: pl, Eng: eng, Wk: wk, Web: web.FS(), Version: version, Ctx: ctx,
 		PublicURL: strings.TrimSuffix(os.Getenv("PUBLIC_URL"), "/")}
 	h, err := srv.Handler()

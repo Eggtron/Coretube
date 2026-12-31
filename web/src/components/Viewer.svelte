@@ -3,6 +3,7 @@
   import { post, type Media } from '../lib/api'
   import { app, attempt, forget, go } from '../lib/app.svelte'
   import Studio from './Studio.svelte'
+  import Picture from './Picture.svelte'
   import Slide from './Slide.svelte'
   import Veil from './Veil.svelte'
   import AlbumPicker from './AlbumPicker.svelte'
@@ -15,7 +16,7 @@
   let picking = $state<number | null>(null)
   let el: HTMLElement
   let then: (() => void) | null = null
-  let studio = $state<{ m: Media; file: number; at: number } | null>(null)
+  let studio = $state<{ m: Media; file: number; at: number; still: boolean } | null>(null)
   let through = false // leaving the studio and the viewer in one go
 
   // The browser's back gesture closes the viewer instead of leaving the page.
@@ -39,7 +40,7 @@
 
   function enter(m: Media, file: number, at: number) {
     history.pushState({ studio: true }, '')
-    studio = { m, file, at }
+    studio = { m, file, at, still: m.files.find((f) => f.id === file)?.kind === 'image' }
   }
   function snapshots(id: number) {
     then = () => go('/video/' + id)
@@ -89,7 +90,7 @@
 </div>
 <button class="icon close" onclick={() => leave()} aria-label="Zurück"><ArrowLeft /></button>
 <div class="veil-switch"><Veil /></div>
-{#if studio}{@const s = studio}<Studio m={s.m} file={s.file} at={s.at} {muted} onclose={() => history.back()} onsnapshots={() => snapshots(s.m.id)} />{/if}
+{#if studio}{@const s = studio}{#if s.still}<Picture m={s.m} file={s.file} onclose={() => history.back()} />{:else}<Studio m={s.m} file={s.file} at={s.at} {muted} onclose={() => history.back()} onsnapshots={() => snapshots(s.m.id)} />{/if}{/if}
 {#if picking !== null}<AlbumPicker ids={[picking]} onclose={() => (picking = null)} />{/if}
 
 <style>
