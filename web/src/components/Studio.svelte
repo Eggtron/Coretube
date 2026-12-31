@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { post, put, type Media } from '../lib/api'
+  import { tick, untrack } from 'svelte'
+  import { ApiError, del, get, post, put, type Enhancing, type Media } from '../lib/api'
   import { app, attempt, feeds } from '../lib/app.svelte'
   import { stamp } from '../lib/format'
   import { applyLook, autoBrightness, evenly, frameAt, inside, loadFrames, look } from '../lib/frames'
@@ -16,9 +17,11 @@
   import Rewind from '@lucide/svelte/icons/rewind'
   import Forward from '@lucide/svelte/icons/fast-forward'
   import Sun from '@lucide/svelte/icons/sun'
+  import Wand from '@lucide/svelte/icons/wand-sparkles'
   import Sparkles from '@lucide/svelte/icons/sparkles'
   import Focus from '@lucide/svelte/icons/focus'
   import Gauge from '@lucide/svelte/icons/gauge'
+  import X from '@lucide/svelte/icons/x'
   import Camera from '@lucide/svelte/icons/camera'
   import ZoomIn from '@lucide/svelte/icons/zoom-in'
   import ZoomOut from '@lucide/svelte/icons/zoom-out'
@@ -58,7 +61,7 @@
       start = r.start
       rebase()
       index = frameAt(times, t)
-    })
+    }).then(() => (listed = true))
   }
 
   // Browsers disagree on whether a file that starts late is shifted to zero.
@@ -251,6 +254,91 @@
     if (mine === ticket) show(at) // it failed
   }
 
+  // --- AI ---
+
+  // What the server made of a frame, kept while the video is open.
+  interface Still { url: string; img: HTMLImageElement; x: number; y: number; w: number; h: number }
+  const MOST = 6
+  let ai = $state<{ available: boolean; faces_ready: boolean } | null>(null)
+  let listed = $state(false) // frames have their final numbers
+  let faces = $state(localStorage.getItem('ai-faces') !== 'off')
+  let stills = $state.raw<Map<number, Still>>(new Map())
+  const still = $derived(paused && !job ? stills.get(index) : undefined)
+  $effect(() => { get('/ai').then((r) => (ai = r)).catch(() => {}) })
+
+  function keep(i: number, s: Still | null) {
+    const next = new Map(stills)
+    const old = next.get(i)
+    if (old) URL.revokeObjectURL(old.url)
+    next.delete(i)
+    if (s) next.set(i, s)
+    if (next.size > MOST) {
+      const [first, s] = next.entries().next().value!
+      URL.revokeObjectURL(s.url)
+      next.delete(first)
+    }
+    stills = next
+  }
+
+  const states: Record<string, string> = { wait: 'Wartet auf die KI', load: 'Lädt Gesichter-Modell', work: 'KI rechnet' }
+  async function askAI() {
+    if (job || !ready || !listed || saving) return
+    video.pause()
+    tuning = 'ai' // makes the picture smaller, so before looking at what is in view
+    await tick()
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+    await settled()
+    if (job) return
+    localStorage.setItem('ai-faces', faces ? 'on' : 'off')
+    const at = index, mine = ticket
+    // A little more than the view, so there is room to move.
+    const a = zoom.area(), mx = Math.round(a.w * 0.08), my = Math.round(a.h * 0.08)
+    const x = Math.max(0, a.x - mx), y = Math.max(0, a.y - my)
+    const w = Math.min(vw, a.x + a.w + mx) - x, h = Math.min(vh, a.y + a.h + my) - y
+    job = { label: 'Sendet', at, done: 0, total: 1 }
+    let id = 0
+    await attempt(async () => {
+      try {
+        const c = document.createElement('canvas')
+        c.width = w; c.height = h
+        const g = c.getContext('2d')!
+        if (stacked) g.putImageData(stacked, -x, -y)
+        else g.drawImage(video, x, y, w, h, 0, 0, w, h)
+        const up = await send(await toBlob(c))
+        if (mine !== ticket) return
+        id = (await post('/stills', { upload: up, faces })).id
+        for (;;) {
+          if (mine !== ticket) return
+          let s: Enhancing | null = null
+          try { s = await get<Enhancing>('/stills/' + id) } catch (e) {
+            if (!(e instanceof ApiError) || (e.status >= 400 && e.status < 500)) throw e // else the connection is lost for a while
+          }
+          if (mine !== ticket) return
+          if (s?.state === 'failed') throw new ApiError(0, s.error)
+          if (s?.state === 'done') {
+            const r = await fetch(`/api/stills/${id}/image`).catch(() => null)
+            if (r?.ok) {
+              const url = URL.createObjectURL(await r.blob())
+              const img = new Image()
+              img.src = url
+              await img.decode()
+              if (mine !== ticket) { URL.revokeObjectURL(url); return }
+              keep(at, { url, img, x, y, w, h })
+              job = null
+              if (s.with_faces) ai!.faces_ready = true
+              if (s.with_faces && !s.faces) say('Kein Gesicht gefunden, der Rest ist geschärft')
+              return
+            }
+          } else if (s) job = { label: states[s.state] ?? 'KI', at, done: s.done, total: 1 }
+          await new Promise((r) => setTimeout(r, 500))
+        }
+      } finally {
+        if (id) del('/stills/' + id).catch(() => {})
+      }
+    })
+    if (mine === ticket) job = null
+  }
+
   // --- Zoom ---
 
   const zoom = new Zoom()
@@ -259,7 +347,7 @@
 
   // --- Brightness ---
 
-  let tuning = $state<'' | 'light' | 'sharp'>('')
+  let tuning = $state<'' | 'light' | 'sharp' | 'ai'>('')
   let saver: ReturnType<typeof setTimeout> | undefined
   function tuned() {
     clearTimeout(saver)
@@ -288,6 +376,20 @@
   let last = $state('')
   const stop = new AbortController()
 
+  // Small cut-outs stay lossless, they will be looked at closely.
+  async function toBlob(c: HTMLCanvasElement, type = c.width * c.height < 1_300_000 ? 'png' : 'jpeg') {
+    const blob = await new Promise<Blob | null>((r) => c.toBlob(r, 'image/' + type, 0.95))
+    if (!blob) throw new ApiError(0, 'Das Bild konnte nicht erstellt werden')
+    return blob
+  }
+  const send = (b: Blob) => upload(new File([b], 'snapshot.' + b.type.split('/')[1]), stop.signal, () => {})
+  function light(g: CanvasRenderingContext2D) {
+    if (!look(m)) return
+    const d = g.getImageData(0, 0, g.canvas.width, g.canvas.height)
+    applyLook(d.data, m.brightness, m.contrast)
+    g.putImageData(d, 0, 0)
+  }
+
   async function snapshot() {
     if (saving || !ready || job) return
     saving = true
@@ -301,23 +403,30 @@
       c.width = w; c.height = h
       const g = c.getContext('2d')!
       g.drawImage(enhanced ? canvas : video, x, y, w, h, 0, 0, w, h)
-      if (look(m)) {
-        const d = g.getImageData(0, 0, w, h)
-        applyLook(d.data, m.brightness, m.contrast)
-        g.putImageData(d, 0, 0)
+      // The AI version as it is on screen, with the frame around it.
+      let better: Blob | null = null
+      const s = still
+      if (s && s.x < x + w && x < s.x + s.w && s.y < y + h && y < s.y + s.h) {
+        const k = Math.max(1, Math.min(s.img.naturalWidth / s.w, 3840 / Math.max(w, h)))
+        const b = document.createElement('canvas')
+        b.width = Math.round(w * k); b.height = Math.round(h * k)
+        const p = b.getContext('2d')!
+        p.imageSmoothingQuality = 'high'
+        p.drawImage(c, 0, 0, b.width, b.height)
+        p.drawImage(s.img, (s.x - x) * k, (s.y - y) * k, s.w * k, s.h * k)
+        light(p)
+        better = await toBlob(b, 'jpeg')
       }
+      light(g)
       flash++
-      // Small cut-outs stay lossless, they will be looked at closely.
-      const type = w * h < 1_300_000 ? 'png' : 'jpeg'
-      const blob = await new Promise<Blob | null>((r) => c.toBlob(r, 'image/' + type, 0.95))
-      if (!blob) throw new Error('Das Bild konnte nicht erstellt werden')
-      const up = await upload(new File([blob], 'snapshot.' + type), stop.signal, () => {})
-      await post(`/media/${m.id}/snapshots`, { upload: up, at: Math.max(0, when) })
+      const blob = await toBlob(c)
+      const up = await send(blob)
+      await post(`/media/${m.id}/snapshots`, { upload: up, better: better && await send(better), at: Math.max(0, when) })
       m.snapshots++
       app.snaps++
       feeds.clear()
       if (last) URL.revokeObjectURL(last)
-      last = URL.createObjectURL(blob)
+      last = URL.createObjectURL(better ?? blob)
       done = true
       setTimeout(() => (done = false), 1400)
     })
@@ -342,12 +451,13 @@
 
   $effect(() => {
     root.focus()
-    return () => {
+    return () => untrack(() => {
       clearInterval(holding)
       cancel()
+      for (const s of stills.values()) URL.revokeObjectURL(s.url)
       if (saver) store()
       if (last) URL.revokeObjectURL(last)
-    }
+    })
   })
 </script>
 
@@ -369,6 +479,11 @@
       onplay={() => (paused = false)} onpause={() => (paused = true)} onerror={() => (failed = true)}></video>
     <canvas bind:this={canvas} class="veil veil-full" hidden={!enhanced || compare} style:--look={look(m)}
       style:width="{zoom.bw}px" style:height="{zoom.bh}px" style:transform={zoom.transform}></canvas>
+    {#if still}
+      <img class="veil veil-full" src={still.url} alt="Von der KI geschärft" draggable="false" style:--look={look(m)} style:visibility={compare ? 'hidden' : 'visible'}
+        style:width="{still.w * zoom.fit}px" style:height="{still.h * zoom.fit}px"
+        style:transform="translate({zoom.view.x + still.x * zoom.fit * zoom.view.z}px, {zoom.view.y + still.y * zoom.fit * zoom.view.z}px) scale({zoom.view.z})" />
+    {/if}
     {#if failed}<p class="fail">Dieses Video kann der Browser nicht abspielen.</p>{:else if !ready}<p class="fail">Lädt …</p>{/if}
     {#key flash}{#if flash}<div class="flash"></div>{/if}{/key}
   </div>
@@ -379,7 +494,10 @@
   {#if job}
     <div class="job" role="status"><span>{job.label} …</span><progress max={job.total} value={job.done}></progress><button onclick={() => show(job!.at)}>Abbrechen</button></div>
   {:else if note}<p class="job" role="status">{note}</p>{/if}
-  {#if (enhanced || look(m)) && !job}
+  {#if ai?.available && paused && !job && !note}
+    <button class="pill ai" class:on={still} aria-pressed={!!still} disabled={!listed} onclick={() => (still ? keep(index, null) : askAI())} aria-label={still ? 'KI-Version verwerfen' : 'Standbild mit KI schärfen'}><Wand size={18} />KI</button>
+  {/if}
+  {#if (enhanced || look(m) || still) && !job}
     <button class="pill compare" aria-pressed={compare} onpointerdown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); compare = true }} onpointerup={() => (compare = false)} onpointercancel={() => (compare = false)}
       onclick={(e) => { if (!e.detail) compare = !compare }} oncontextmenu={(e) => e.preventDefault()}>{compare ? 'Original' : 'Vergleichen'}</button>
   {/if}
@@ -391,6 +509,14 @@
           <label><span>{n}</span><input type="range" min="0" max="1" step="0.05" value={m[k]} disabled={!enhancer?.works} oninput={(e) => { m[k] = Number(e.currentTarget.value); tuned() }} /><output>{Math.round(m[k] * 100)} %</output></label>
         {/each}
         <div class="row"><button class="pill grow" onclick={sharpest} disabled={!ready || !!job}><Focus size={17} />Schärfstes Bild</button><button class="pill grow" class:on={stacked} aria-pressed={!!stacked} onclick={denoise} disabled={!ready || !!job || !enhancer?.works}>Entrauschen</button></div>
+      </div>
+    {:else if tuning === 'ai'}
+      <div class="tune">
+        <div class="row">
+          <label class="faces grow"><input type="checkbox" class="switch" bind:checked={faces} disabled={!!job} /><span>Gesichter verbessern{#if faces && ai && !ai.faces_ready}<span class="dim small">Lädt beim ersten Mal 340 MB</span>{/if}</span></label>
+          <button class="pill" onclick={askAI} disabled={!listed || !!job || saving} aria-label={still ? 'Neu berechnen' : undefined}><Wand size={17} />{still ? 'Neu' : 'Schärfen'}</button>
+          <button class="icon" onclick={() => (tuning = '')} aria-label="KI-Leiste schließen"><X size={20} /></button>
+        </div>
       </div>
     {:else if tuning}
       <div class="tune">
@@ -431,7 +557,7 @@
   .dim { opacity: 0.7; }
   .stage { grid-area: 2 / 1; position: relative; overflow: hidden; touch-action: none; cursor: grab; }
   .stage:active { cursor: grabbing; }
-  video, canvas { position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; will-change: transform; pointer-events: none; }
+  video, canvas, .stage img { position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; will-change: transform; pointer-events: none; }
   .fail { position: absolute; inset: 45% 20px auto; text-align: center; opacity: 0.8; }
   .flash { position: absolute; inset: 0; background: #fff; opacity: 0; animation: flash 0.35s ease-out; pointer-events: none; }
   @keyframes flash { from { opacity: 0.8; } }
@@ -451,6 +577,10 @@
   .job progress { width: 70px; accent-color: var(--accent); }
   .job button { font-weight: 700; min-height: 32px; }
   .pill.compare { grid-area: 2 / 1; position: relative; place-self: end; margin: 10px; background: rgb(40 40 40 / 0.85); touch-action: none; }
+  .pill.ai { grid-area: 2 / 1; position: relative; place-self: start end; margin: 10px; }
+  .pill.ai:not(.on) { background: rgb(40 40 40 / 0.85); }
+  .tune .faces { display: flex; gap: 10px; min-height: 44px; }
+  .faces .small { display: block; }
   .tools { display: flex; gap: 6px; justify-content: space-between; }
   .pill { min-height: 44px; padding: 0 13px; border-radius: 12px; background: #2a2e32; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: 0.9rem; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .pill.on { background: #fff; color: #111; }

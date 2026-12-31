@@ -60,12 +60,15 @@ type Worker struct {
 	enhMu     sync.Mutex
 	enhancing map[int64]*Enhancing
 	enhSlot   chan struct{}
+	stills    map[int64]*still // guarded by enhMu
+	lastStill int64
 }
 
 func New(st *store.Store, pl *platform.Service, fs *storage.Storage, ai *ai.Service, dataDir string) *Worker {
 	w := &Worker{St: st, Pl: pl, Fs: fs, DataDir: dataDir,
 		running: map[int64]*live{}, checking: map[int64]bool{}, notNow: map[string]time.Time{}, listLock: map[string]*sync.Mutex{},
-		AI: ai, enhancing: map[int64]*Enhancing{}, enhSlot: make(chan struct{}, 1)}
+		AI: ai, enhancing: map[int64]*Enhancing{}, enhSlot: make(chan struct{}, 1),
+		stills: map[int64]*still{}, lastStill: time.Now().Unix()}
 	for _, d := range platform.Defaults {
 		w.listLock[d.ID] = &sync.Mutex{}
 	}

@@ -39,9 +39,27 @@ func (w *Worker) Enhance(userID, id int64, faces bool) error {
 	if e := w.enhancing[id]; e != nil && e.cancel != nil {
 		return nil // already at it
 	}
-	ctx, cancel := context.WithCancel(w.ctx)
-	e := &Enhancing{State: "wait", With: faces, cancel: cancel}
+	e := &Enhancing{With: faces}
 	w.enhancing[id] = e
+	w.sharpen(e, func(ctx context.Context, src string) error {
+		err := w.Fs.Fetch(ctx, target, key, src)
+		if err != nil {
+			log.Printf("ai: media %d: %v", id, err)
+			err = errors.New("Das Bild konnte nicht gelesen werden")
+		}
+		return err
+	}, func(ctx context.Context, out string) error {
+		return w.saveEnhanced(ctx, userID, id, platformName, ext, out)
+	}, func() { delete(w.enhancing, id) })
+	return nil
+}
+
+// sharpen runs the AI in the background, when it is its turn: load provides
+// the picture, keep takes the result, dropped follows a cancellation. The
+// caller holds w.enhMu, as dropped does.
+func (w *Worker) sharpen(e *Enhancing, load, keep func(ctx context.Context, file string) error, dropped func()) {
+	ctx, cancel := context.WithCancel(w.ctx)
+	e.State, e.cancel = "wait", cancel
 	set := func(fn func()) {
 		w.enhMu.Lock()
 		fn()
@@ -67,15 +85,14 @@ func (w *Worker) Enhance(userID, id int64, faces bool) error {
 			}
 			defer os.RemoveAll(dir)
 			src, dst := filepath.Join(dir, "in"), filepath.Join(dir, "out.jpg")
-			if err := w.Fs.Fetch(ctx, target, key, src); err != nil {
-				log.Printf("ai: media %d: %v", id, err)
-				return 0, errors.New("Das Bild konnte nicht gelesen werden")
+			if err := load(ctx, src); err != nil {
+				return 0, err
 			}
-			n, err := w.AI.Enhance(ctx, src, dst, faces, func(what string, done float64) { set(func() { e.State, e.Done = what, done }) })
+			n, err := w.AI.Enhance(ctx, src, dst, e.With, func(what string, done float64) { set(func() { e.State, e.Done = what, done }) })
 			if err != nil {
 				return 0, err
 			}
-			return n, w.saveEnhanced(ctx, userID, id, platformName, ext, dst)
+			return n, keep(ctx, dst)
 		}()
 		set(func() {
 			e.cancel = nil
@@ -83,13 +100,12 @@ func (w *Worker) Enhance(userID, id int64, faces bool) error {
 			case err == nil:
 				e.State, e.Done, e.Faces = "done", 1, found
 			case ctx.Err() != nil:
-				delete(w.enhancing, id)
+				dropped()
 			default:
 				e.State, e.Error = "failed", err.Error()
 			}
 		})
 	}()
-	return nil
 }
 
 func (w *Worker) saveEnhanced(ctx context.Context, userID, id int64, platformName, ext, file string) error {

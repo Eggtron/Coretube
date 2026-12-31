@@ -72,6 +72,7 @@ func (s *Server) putLook(w http.ResponseWriter, r *http.Request, u *User) (any, 
 func (s *Server) addSnapshot(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
 	in, err := body[struct {
 		Upload worker.Upload
+		Better *worker.Upload // the same picture from the AI
 		At     float64
 	}](r)
 	if err != nil {
@@ -80,8 +81,57 @@ func (s *Server) addSnapshot(w http.ResponseWriter, r *http.Request, u *User) (a
 	if !(in.At >= 0 && in.At < 1e6) {
 		return nil, bad("Ungültige Anfrage")
 	}
+	if in.Better != nil {
+		if err := s.Wk.CheckStill(u.ID, *in.Better); err != nil {
+			return nil, bad(worker.ErrUpload.Error())
+		}
+	}
 	id, err := s.Wk.Snapshot(s.Ctx, u.ID, pathID(r), in.Upload, in.At)
+	if err == nil && in.Better != nil {
+		err = s.Wk.KeepStill(s.Ctx, u.ID, id, *in.Better)
+	}
 	return map[string]int64{"id": id}, uploadError(err)
+}
+
+func (s *Server) aiInfo(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
+	return map[string]bool{"available": s.Wk.AI.Available(), "faces_ready": s.Wk.AI.HasFaces()}, nil
+}
+
+// addStill asks the AI for a sharper version of a frame that is not saved.
+func (s *Server) addStill(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
+	in, err := body[struct {
+		Upload worker.Upload
+		Faces  bool
+	}](r)
+	if err != nil {
+		return nil, err
+	}
+	id, err := s.Wk.Still(u.ID, in.Upload, in.Faces)
+	return map[string]int64{"id": id}, uploadError(err)
+}
+
+func (s *Server) getStill(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
+	st, _, err := s.Wk.StillState(u.ID, pathID(r))
+	return st, err
+}
+
+func (s *Server) stillImage(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
+	_, pic, err := s.Wk.StillState(u.ID, pathID(r))
+	if err != nil {
+		return nil, err
+	}
+	if pic == nil {
+		return nil, errNotFound
+	}
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Write(pic)
+	return raw{}, nil
+}
+
+func (s *Server) dropStill(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
+	s.Wk.DropStill(u.ID, pathID(r))
+	return nil, nil
 }
 
 // enhance asks the AI for a sharper version of a snapshot.
