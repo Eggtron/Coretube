@@ -154,4 +154,7 @@ CREATE TABLE album_items(
   PRIMARY KEY(album_id, media_id)
 ) WITHOUT ROWID;
 CREATE INDEX album_items_media ON album_items(media_id);
-`}
+`,
+	// New posts overtake the back catalogue of a freshly added subscription.
+	`ALTER TABLE jobs ADD COLUMN priority INTEGER NOT NULL DEFAULT 0`,
+}

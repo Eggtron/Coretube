@@ -112,7 +112,11 @@ func (w *Worker) loop(every time.Duration, fn func()) {
 }
 
 func (w *Worker) dispatch() {
-	jobs, err := w.St.Jobs("status='queued' AND next_attempt<=? ORDER BY subscription_id IS NOT NULL, id LIMIT 200", store.Now())
+	// A few per platform, so a long queue on one never starves the others.
+	jobs, err := w.St.Jobs(`id IN (SELECT id FROM (
+		SELECT id,row_number() OVER (PARTITION BY platform ORDER BY subscription_id IS NOT NULL,priority DESC,id) n
+		FROM jobs WHERE status='queued' AND next_attempt<=?) WHERE n<=10)
+		ORDER BY subscription_id IS NOT NULL,priority DESC,id`, store.Now())
 	if err != nil {
 		log.Printf("queue: %v", err)
 		return
@@ -474,8 +478,23 @@ func (w *Worker) check(id int64) error {
 	limit := scanRegular
 	if !s.Initialized {
 		limit = max(scanFirst, s.Backfill)
+		if s.Backfill == store.BackfillAll {
+			limit = 0
+		}
 	}
-	list, err := w.Pl.List(w.ctx, s.Platform, s.Kind, s.URL, s.Tabs, limit)
+	list := &platform.Listing{}
+	if limit == 0 {
+		// Reading a whole profile takes minutes, so start with the newest posts.
+		if list, err = w.Pl.List(w.ctx, s.Platform, s.Kind, s.URL, s.Tabs, scanRegular); err == nil {
+			if _, err = w.enqueue(s, list, true); err != nil {
+				return err
+			}
+			w.refreshCreator(s, list)
+		}
+	}
+	if err == nil {
+		list, err = w.Pl.List(w.ctx, s.Platform, s.Kind, s.URL, s.Tabs, limit)
+	}
 	if w.ctx.Err() != nil {
 		return nil
 	}
@@ -492,7 +511,7 @@ func (w *Worker) check(id int64) error {
 			store.Now(), store.Now()+next, err.Error(), id)
 		return errors.Join(err, e)
 	}
-	added, err := w.enqueue(s, list)
+	added, err := w.enqueue(s, list, false)
 	if err != nil {
 		return err
 	}
@@ -503,7 +522,8 @@ func (w *Worker) check(id int64) error {
 	return nil
 }
 
-func (w *Worker) enqueue(s *store.Subscription, list *platform.Listing) (added int, err error) {
+// enqueue queues what is new. A partial list leaves the first check open.
+func (w *Worker) enqueue(s *store.Subscription, list *platform.Listing, partial bool) (added int, err error) {
 	var title *regexp.Regexp
 	if s.TitleRegex != "" {
 		if title, err = regexp.Compile(s.TitleRegex); err != nil {
@@ -524,7 +544,7 @@ func (w *Worker) enqueue(s *store.Subscription, list *platform.Listing) (added i
 				if c, _ := r.RowsAffected(); c == 0 {
 					continue
 				}
-				if !s.Initialized && n >= s.Backfill {
+				if !s.Initialized && s.Backfill != store.BackfillAll && n >= s.Backfill {
 					continue
 				}
 				// Old posts slide into view when newer ones are deleted or pinned.
@@ -534,17 +554,20 @@ func (w *Worker) enqueue(s *store.Subscription, list *platform.Listing) (added i
 				if (s.SkipMembers && e.Members) || (title != nil && !title.MatchString(e.Title)) {
 					continue
 				}
-				r, err = tx.Exec(`INSERT INTO jobs(user_id,subscription_id,platform,url,title,mode,quality,codec,audio_format,created_at)
-					SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10
+				r, err = tx.Exec(`INSERT INTO jobs(user_id,subscription_id,platform,url,title,mode,quality,codec,audio_format,created_at,priority)
+					SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?12
 					WHERE NOT EXISTS(SELECT 1 FROM media WHERE user_id=?1 AND platform=?3 AND ext_id=?11 AND mode=?6)
 					  AND NOT EXISTS(SELECT 1 FROM jobs WHERE user_id=?1 AND url=?4 AND mode=?6 AND status IN('queued','running'))`,
-					s.UserID, s.ID, s.Platform, e.URL, e.Title, s.Mode, s.Quality, s.Codec, s.AudioFormat, store.Now(), e.ID)
+					s.UserID, s.ID, s.Platform, e.URL, e.Title, s.Mode, s.Quality, s.Codec, s.AudioFormat, store.Now(), e.ID, s.Initialized)
 				if err != nil {
 					return err
 				}
 				c, _ := r.RowsAffected()
 				added += int(c)
 			}
+		}
+		if partial {
+			return nil
 		}
 		// A little jitter keeps subscriptions from checking in lockstep.
 		next := int64(float64(s.IntervalMin*60) * (0.95 + 0.1*rand.Float64()))

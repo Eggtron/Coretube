@@ -202,6 +202,9 @@ func (o *Options) Normalize() error {
 	)
 }
 
+// BackfillAll as a subscription's Backfill loads everything there is.
+const BackfillAll = -1
+
 type Subscription struct {
 	ID          int64    `json:"id"`
 	UserID      int64    `json:"-"`

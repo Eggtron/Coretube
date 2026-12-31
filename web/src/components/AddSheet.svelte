@@ -14,7 +14,7 @@
   const saved = JSON.parse(localStorage.getItem('options') ?? 'null')
   let o = $state<Options>({ mode: 'video', quality: '1080', codec: 'compat', audio_format: 'mp3', ...saved })
   let intervalMin = $state(app.defaultInterval)
-  let backfill = $state(5)
+  let backfill = $state(-1)
   let tabs = $state<string[]>([])
 
   let run = 0
@@ -81,11 +81,11 @@
           <IntervalField bind:value={intervalMin} />
           <label class="field"><span>Zum Start laden</span>
             <select bind:value={backfill}>
-              <option value={0}>nur Neues</option><option value={5}>letzte 5</option><option value={10}>letzte 10</option><option value={30}>letzte 30</option><option value={100}>letzte 100</option><option value={500}>letzte 500</option>
+              <option value={-1}>alles</option><option value={0}>nur Neues</option><option value={5}>letzte 5</option><option value={10}>letzte 10</option><option value={30}>letzte 30</option><option value={100}>letzte 100</option><option value={500}>letzte 500</option>
             </select>
           </label>
         </div>
-        {#if tabs.length > 1 && backfill}<p class="small muted">Gilt je Bereich.</p>{/if}
+        {#if backfill < 0}<p class="small muted">Lädt alle vorhandenen Beiträge. Das kann bei großen Profilen lange dauern und viel Speicher belegen.</p>{:else if tabs.length > 1 && backfill}<p class="small muted">Gilt je Bereich.</p>{/if}
       {/if}
       <OptionFields bind:o />
     {/if}

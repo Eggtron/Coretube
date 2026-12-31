@@ -1,6 +1,6 @@
 <script lang="ts">
   import { del, get, post, type Job } from '../lib/api'
-  import { attempt, refreshStatus } from '../lib/app.svelte'
+  import { app, attempt, refreshStatus } from '../lib/app.svelte'
   import { ago, now, platformName } from '../lib/format'
   import X from '@lucide/svelte/icons/x'
   import Rotate from '@lucide/svelte/icons/rotate-cw'
@@ -43,7 +43,7 @@
   <div class="head"><h1>Downloads</h1></div>
   <div class="stack">
     {#if loaded && !jobs.length}<p class="empty">Keine Downloads.</p>{/if}
-    {#if active.length}<h2>Aktiv ({active.length})</h2><div class="list">{#each active as j (j.id)}{@render row(j)}{/each}</div>{/if}
+    {#if active.length}<h2>Aktiv ({Math.max(active.length, app.status.active)})</h2><div class="list">{#each active as j (j.id)}{@render row(j)}{/each}</div>{/if}
     {#if failed.length}
       <div class="row"><h2 class="grow">Fehlgeschlagen ({failed.length})</h2>
         <button class="btn small" onclick={() => run(() => post('/jobs/clear', { status: 'retry_failed' }))}>Alle erneut</button>

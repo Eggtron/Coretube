@@ -33,9 +33,13 @@ type Listing struct {
 var absentTab = regexp.MustCompile(`does not have an? .*tab|has no videos`)
 
 // List fetches the newest entries of a profile or playlist, per tab. It fails
-// if any existing tab fails, so a caller never mistakes a gap for "nothing new".
+// if any existing tab fails (limit 0 reads everything), so a caller never mistakes a gap for "nothing new".
 func (s *Service) List(ctx context.Context, platform, kind, url string, tabs []string, limit int) (*Listing, error) {
-	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
+	timeout := 4 * time.Minute
+	if limit == 0 {
+		timeout = 45 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	urls := []string{url}
 	if kind == "profile" && len(Get(platform).Tabs) > 0 {
@@ -162,8 +166,12 @@ func (s *Service) listYtdlp(ctx context.Context, platform, url string, limit int
 		return nil, err
 	}
 	defer r.cleanup()
-	args := append(r.args, "--flat-playlist", "-J", "--playlist-end", fmt.Sprint(limit),
-		"--compat-options", "no-youtube-unavailable-videos", "--extractor-args", "youtubetab:approximate_date", "--", url)
+	args := append(r.args, "--flat-playlist", "-J",
+		"--compat-options", "no-youtube-unavailable-videos", "--extractor-args", "youtubetab:approximate_date")
+	if limit > 0 {
+		args = append(args, "--playlist-end", fmt.Sprint(limit))
+	}
+	args = append(args, "--", url)
 	out, err := s.Engines.Run(ctx, yt, s.TmpDir, nil, args...)
 	if err != nil {
 		return nil, err
@@ -222,9 +230,12 @@ func (s *Service) listGallery(ctx context.Context, platform, url string, limit i
 	args := r.args
 	if platform == TikTok {
 		url += "/posts"
-		args = append(args, "-o", fmt.Sprintf("extractor.tiktok.tiktok-range=1-%d", limit))
 	}
-	args = append(args, "-j", "-o", fmt.Sprintf("extractor.instagram.max-posts=%d", limit), "--post-range", fmt.Sprintf("1-%d", limit), "--", url)
+	if limit > 0 {
+		args = append(args, "-o", fmt.Sprintf("extractor.tiktok.tiktok-range=1-%d", limit),
+			"-o", fmt.Sprintf("extractor.instagram.max-posts=%d", limit), "--post-range", fmt.Sprintf("1-%d", limit))
+	}
+	args = append(args, "-j", "--", url)
 	out, err := s.Engines.Run(ctx, gd, s.TmpDir, nil, args...)
 	if err != nil {
 		return nil, err

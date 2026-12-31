@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -400,9 +401,9 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request, u *User) (any, e
 }
 
 func (s *Server) listJobs(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
-	jobs, err := s.St.Jobs(`id IN (SELECT id FROM (SELECT id FROM jobs WHERE user_id=?1 AND status IN('running','queued') ORDER BY status DESC,id LIMIT 200)
+	jobs, err := s.St.Jobs(`id IN (SELECT id FROM (SELECT id FROM jobs WHERE user_id=?1 AND status IN('running','queued') ORDER BY status DESC,subscription_id IS NOT NULL,priority DESC,id LIMIT 200)
 		UNION SELECT id FROM (SELECT id FROM jobs WHERE user_id=?1 AND status IN('done','failed') ORDER BY finished_at DESC LIMIT 100))
-		ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END, finished_at DESC, id`, u.ID)
+		ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END, finished_at DESC, subscription_id IS NOT NULL, priority DESC, id`, u.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -498,7 +499,7 @@ func (in *subInput) check(platformID, kind string) error {
 	if in.IntervalMin < 5 || in.IntervalMin > 43200 {
 		return bad("Das Intervall muss zwischen 5 Minuten und 30 Tagen liegen")
 	}
-	if in.Backfill < 0 || in.Backfill > 500 {
+	if in.Backfill < store.BackfillAll || in.Backfill > 500 {
 		return bad("Es können höchstens 500 ältere Beiträge geladen werden")
 	}
 	if err := in.Normalize(); err != nil {
@@ -635,6 +636,28 @@ func (s *Server) deleteSub(w http.ResponseWriter, r *http.Request, u *User) (any
 	}
 	_, err = s.St.Exec("DELETE FROM subscriptions WHERE id=?", sub.ID)
 	return nil, err
+}
+
+// syncSub queues everything the profile holds that is not in the library.
+func (s *Server) syncSub(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
+	sub, err := s.userSub(u, pathID(r))
+	if err != nil {
+		return nil, err
+	}
+	if s.Wk.Checking(sub.ID) {
+		return nil, bad("Das Abo wird gerade geprüft, bitte gleich noch einmal versuchen")
+	}
+	err = s.St.Tx(func(tx *sql.Tx) error {
+		_, e1 := tx.Exec("DELETE FROM seen WHERE subscription_id=?", sub.ID)
+		_, e2 := tx.Exec("DELETE FROM jobs WHERE subscription_id=? AND status='failed'", sub.ID)
+		_, e3 := tx.Exec("UPDATE subscriptions SET initialized=0,backfill=? WHERE id=?", store.BackfillAll, sub.ID)
+		return errors.Join(e1, e2, e3)
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.Wk.Check(sub.ID)
+	return nil, nil
 }
 
 // checkSubs checks the given subscriptions now, or all active ones.

@@ -179,6 +179,7 @@ func (s *Server) Handler() (http.Handler, error) {
 	on("GET /api/subscriptions", member, s.listSubs)
 	on("POST /api/subscriptions", member, s.addSub)
 	on("POST /api/subscriptions/check", member, s.checkSubs)
+	on("POST /api/subscriptions/{id}/sync", member, s.syncSub)
 	on("PUT /api/subscriptions/{id}", member, s.updateSub)
 	on("DELETE /api/subscriptions/{id}", member, s.deleteSub)
 

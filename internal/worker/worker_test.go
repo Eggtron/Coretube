@@ -43,7 +43,7 @@ func TestEnqueue(t *testing.T) {
 	run := func(want int, es ...platform.Entry) {
 		t.Helper()
 		s = sub(t, w.St)
-		n, err := w.enqueue(s, &platform.Listing{Tabs: [][]platform.Entry{es}})
+		n, err := w.enqueue(s, &platform.Listing{Tabs: [][]platform.Entry{es}}, false)
 		if err != nil || n != want {
 			t.Fatalf("got %d %v, want %d", n, err, want)
 		}
@@ -68,4 +68,28 @@ func TestEnqueue(t *testing.T) {
 	w.St.Exec("DELETE FROM seen")
 	w.St.Exec("UPDATE subscriptions SET title_regex=''")
 	run(0, entry("4", now))
+}
+
+func TestBackfillAll(t *testing.T) {
+	w, _ := setup(t, store.BackfillAll)
+	var es []platform.Entry
+	for _, id := range []string{"a", "b", "c", "d"} {
+		es = append(es, entry(id, 5)) // far older than the subscription
+	}
+	add := func(want int, es ...platform.Entry) {
+		t.Helper()
+		if n, err := w.enqueue(sub(t, w.St), &platform.Listing{Tabs: [][]platform.Entry{es}}, false); err != nil || n != want {
+			t.Fatalf("got %d %v, want %d", n, err, want)
+		}
+	}
+	if n, err := w.enqueue(sub(t, w.St), &platform.Listing{Tabs: [][]platform.Entry{es[:2]}}, true); err != nil || n != 2 || sub(t, w.St).Initialized {
+		t.Fatalf("partial: %d %v", n, err)
+	}
+	add(2, es...)
+	add(1, entry("new", 1000000500))
+	var url string
+	w.St.QueryRow("SELECT url FROM jobs ORDER BY priority DESC,id LIMIT 1").Scan(&url)
+	if url != "https://x/new" {
+		t.Errorf("new post waits behind the back catalogue: %s", url)
+	}
 }

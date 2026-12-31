@@ -47,6 +47,10 @@
     e.preventDefault()
     if (await update(edit!)) { edit = null; load() }
   }
+  async function sync(s: Subscription) {
+    if (!confirm('Alle Beiträge laden, die noch nicht in deiner Sammlung sind? Auch von dir gelöschte werden wieder geladen.')) return
+    if (await attempt(() => post(`/subscriptions/${s.id}/sync`), 'Beiträge werden gesucht')) { edit = null; load(); refreshStatus() }
+  }
   async function remove(ids: number[]) {
     if (!confirm(ids.length === 1 ? 'Dieses Abo beenden?' : `${ids.length} Abos beenden?`)) return
     const withMedia = confirm('Auch alle damit geladenen Medien löschen?\n\nOK = Medien löschen, Abbrechen = Medien behalten')
@@ -131,6 +135,7 @@
         {#if s.creator_id}<a class="btn grow" href="/creator/{s.creator_id}">{media(s.media_count)} ansehen</a>{/if}
         <a class="btn grow" href={s.url} target="_blank" rel="noreferrer">Original</a>
       </div>
+      <button type="button" class="btn wide" onclick={() => sync(s)}>Alle Beiträge nachladen</button>
       <button type="button" class="btn danger wide" onclick={() => remove([s.id])}>Abo beenden</button>
     </form>
   </Sheet>
