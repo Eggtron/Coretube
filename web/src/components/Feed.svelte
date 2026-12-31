@@ -122,7 +122,7 @@
   function done() { selecting = false; picked = [] }
 
   async function act(action: string, msg: string) {
-    if (action === 'delete' && !confirm(`${picked.length} Medien endgültig löschen?`)) return
+    if (action === 'delete' && !confirm(`${picked.length} Medien endgültig löschen? Abos laden sie nicht erneut.`)) return
     if (!(await attempt(() => post('/media/actions', { ids: picked, action, album: base.album }), msg))) return
     if (action === 'favorite') for (const m of items) if (picked.includes(m.id)) m.favorite = true
     if (action === 'delete' || action === 'album_remove') {

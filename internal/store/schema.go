@@ -157,4 +157,14 @@ CREATE INDEX album_items_media ON album_items(media_id);
 `,
 	// New posts overtake the back catalogue of a freshly added subscription.
 	`ALTER TABLE jobs ADD COLUMN priority INTEGER NOT NULL DEFAULT 0`,
+	// What the user deleted, so that subscriptions never load it again. Earlier
+	// deletions are recovered from finished jobs that lost their medium.
+	`CREATE TABLE deleted(
+	  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	  platform TEXT NOT NULL,
+	  ext_id TEXT NOT NULL,
+	  PRIMARY KEY(user_id, platform, ext_id)
+	) WITHOUT ROWID;
+	INSERT OR IGNORE INTO deleted SELECT j.user_id,j.platform,s.ext_id FROM jobs j JOIN seen s ON s.subscription_id=j.subscription_id
+	WHERE j.status='done' AND j.media_id IS NULL AND instr(j.url,s.ext_id)>0`,
 }

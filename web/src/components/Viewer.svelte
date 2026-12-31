@@ -43,7 +43,7 @@
   }
 
   async function remove(m: Media) {
-    if (!confirm('Dieses Medium endgültig löschen?')) return
+    if (!confirm('Dieses Medium endgültig löschen? Abos laden es nicht erneut.')) return
     if (!(await attempt(() => post('/media/actions', { ids: [m.id], action: 'delete' }), 'Gelöscht'))) return
     forget([m.id])
     items = items.filter((x) => x.id !== m.id)

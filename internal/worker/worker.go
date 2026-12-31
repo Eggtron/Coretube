@@ -363,6 +363,10 @@ func (w *Worker) download(ctx context.Context, j *store.Job, l *live) (int64, er
 				return err
 			}
 		}
+		// Loaded again on purpose, so it is wanted after all.
+		if _, err := tx.Exec("DELETE FROM deleted WHERE user_id=? AND platform=? AND ext_id=?", j.UserID, j.Platform, res.ExtID); err != nil {
+			return err
+		}
 		_, err = tx.Exec("UPDATE jobs SET title=? WHERE id=?", res.Title, j.ID)
 		return err
 	})
@@ -381,8 +385,9 @@ func (w *Worker) download(ctx context.Context, j *store.Job, l *live) (int64, er
 	return id, nil
 }
 
-// DeleteMedia removes items including their files.
-func (w *Worker) DeleteMedia(ctx context.Context, userID int64, ids []int64) error {
+// DeleteMedia removes items including their files. With remember set,
+// subscriptions will not load them again.
+func (w *Worker) DeleteMedia(ctx context.Context, userID int64, ids []int64, remember bool) error {
 	for _, id := range ids {
 		rows, err := w.St.Query("SELECT f.storage,f.key FROM media_files f JOIN media m ON m.id=f.media_id WHERE m.id=? AND m.user_id=?", id, userID)
 		if err != nil {
@@ -401,6 +406,11 @@ func (w *Worker) DeleteMedia(ctx context.Context, userID int64, ids []int64) err
 		for _, f := range files {
 			if err := w.Fs.Delete(ctx, f[0], f[1]); err != nil {
 				return fmt.Errorf("Datei konnte nicht gelöscht werden: %w", err)
+			}
+		}
+		if remember {
+			if _, err := w.St.Exec("INSERT OR IGNORE INTO deleted SELECT user_id,platform,ext_id FROM media WHERE id=? AND user_id=?", id, userID); err != nil {
+				return err
 			}
 		}
 		r, err := w.St.Exec("DELETE FROM media WHERE id=? AND user_id=?", id, userID)
@@ -557,6 +567,7 @@ func (w *Worker) enqueue(s *store.Subscription, list *platform.Listing, partial 
 				r, err = tx.Exec(`INSERT INTO jobs(user_id,subscription_id,platform,url,title,mode,quality,codec,audio_format,created_at,priority)
 					SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?12
 					WHERE NOT EXISTS(SELECT 1 FROM media WHERE user_id=?1 AND platform=?3 AND ext_id=?11 AND mode=?6)
+					  AND NOT EXISTS(SELECT 1 FROM deleted WHERE user_id=?1 AND platform=?3 AND ext_id=?11)
 					  AND NOT EXISTS(SELECT 1 FROM jobs WHERE user_id=?1 AND url=?4 AND mode=?6 AND status IN('queued','running'))`,
 					s.UserID, s.ID, s.Platform, e.URL, e.Title, s.Mode, s.Quality, s.Codec, s.AudioFormat, store.Now(), e.ID, s.Initialized)
 				if err != nil {

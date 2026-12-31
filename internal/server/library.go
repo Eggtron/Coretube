@@ -161,7 +161,7 @@ func (s *Server) mediaActions(w http.ResponseWriter, r *http.Request, u *User) (
 	}
 	if in.Action == "delete" {
 		// Keep going if the browser leaves, so no half-deleted selection remains.
-		return nil, s.Wk.DeleteMedia(context.WithoutCancel(r.Context()), u.ID, in.IDs)
+		return nil, s.Wk.DeleteMedia(context.WithoutCancel(r.Context()), u.ID, in.IDs, true)
 	}
 	return nil, s.St.Tx(func(tx *sql.Tx) error {
 		if strings.HasPrefix(in.Action, "album_") {
@@ -630,7 +630,7 @@ func (s *Server) deleteSub(w http.ResponseWriter, r *http.Request, u *User) (any
 			ids = append(ids, id)
 		}
 		rows.Close()
-		if err := s.Wk.DeleteMedia(context.WithoutCancel(r.Context()), u.ID, ids); err != nil {
+		if err := s.Wk.DeleteMedia(context.WithoutCancel(r.Context()), u.ID, ids, false); err != nil {
 			return nil, err
 		}
 	}
@@ -638,7 +638,8 @@ func (s *Server) deleteSub(w http.ResponseWriter, r *http.Request, u *User) (any
 	return nil, err
 }
 
-// syncSub queues everything the profile holds that is not in the library.
+// syncSub queues everything the profile holds that is neither in the library
+// nor deleted by the user.
 func (s *Server) syncSub(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
 	sub, err := s.userSub(u, pathID(r))
 	if err != nil {

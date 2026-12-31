@@ -93,3 +93,26 @@ func TestBackfillAll(t *testing.T) {
 		t.Errorf("new post waits behind the back catalogue: %s", url)
 	}
 }
+
+func TestDeletedStaysDeleted(t *testing.T) {
+	w, _ := setup(t, store.BackfillAll)
+	for i, id := range []string{"a", "b"} {
+		if _, err := w.St.Exec(`INSERT INTO media(id,user_id,platform,ext_id,mode,kind,published_at,downloaded_at)
+			VALUES(?,1,'tiktok',?,'video','video',0,0)`, i+1, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.DeleteMedia(t.Context(), 1, []int64{1}, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.DeleteMedia(t.Context(), 1, []int64{2}, false); err != nil { // ended subscription
+		t.Fatal(err)
+	}
+	// Nothing is known as seen, like after "load everything" or subscribing anew.
+	n, err := w.enqueue(sub(t, w.St), &platform.Listing{Tabs: [][]platform.Entry{{entry("a", 5), entry("b", 5)}}}, false)
+	var url string
+	w.St.QueryRow("SELECT url FROM jobs").Scan(&url)
+	if err != nil || n != 1 || url != "https://x/b" {
+		t.Fatalf("got %d %q %v", n, url, err)
+	}
+}

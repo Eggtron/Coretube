@@ -418,7 +418,7 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request, u *User) (an
 		ids = append(ids, x)
 	}
 	rows.Close()
-	if err := s.Wk.DeleteMedia(context.WithoutCancel(r.Context()), id, ids); err != nil {
+	if err := s.Wk.DeleteMedia(context.WithoutCancel(r.Context()), id, ids, false); err != nil {
 		return nil, err
 	}
 	_, err = s.St.Exec("DELETE FROM users WHERE id=?", id)

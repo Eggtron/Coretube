@@ -48,7 +48,7 @@
     if (await update(edit!)) { edit = null; load() }
   }
   async function sync(s: Subscription) {
-    if (!confirm('Alle Beiträge laden, die noch nicht in deiner Sammlung sind? Auch von dir gelöschte werden wieder geladen.')) return
+    if (!confirm('Alle Beiträge laden, die noch nicht in deiner Sammlung sind? Von dir gelöschte bleiben gelöscht.')) return
     if (await attempt(() => post(`/subscriptions/${s.id}/sync`), 'Beiträge werden gesucht')) { edit = null; load(); refreshStatus() }
   }
   async function remove(ids: number[]) {
