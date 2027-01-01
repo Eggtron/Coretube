@@ -116,3 +116,49 @@ func TestDeletedStaysDeleted(t *testing.T) {
 		t.Fatalf("got %d %q %v", n, url, err)
 	}
 }
+
+func TestHold(t *testing.T) {
+	w, s := setup(t, 9)
+	count := func(status string, want int) {
+		t.Helper()
+		var n int
+		w.St.QueryRow("SELECT count(*) FROM jobs WHERE status=?", status).Scan(&n)
+		if n != want {
+			t.Fatalf("%d %s, want %d", n, status, want)
+		}
+	}
+	list := func(ids ...string) {
+		t.Helper()
+		l := &platform.Listing{Tabs: [][]platform.Entry{{}}}
+		for _, id := range ids {
+			l.Tabs[0] = append(l.Tabs[0], entry(id, 1000000500))
+		}
+		if _, err := w.enqueue(s, l, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list("1", "2")
+	w.St.Exec("UPDATE jobs SET status='running' WHERE id=1")
+	cancelled := false
+	l := &live{cancel: func() { cancelled = true }, platform: s.Platform, sub: s.ID}
+	w.running[1] = l
+	w.St.Exec("INSERT INTO jobs(id,user_id,platform,url,mode,quality,codec,audio_format,created_at) VALUES(50,1,'tiktok','own','video','','','',0)")
+	if err := w.Hold(s.ID); err != nil {
+		t.Fatal(err)
+	}
+	count("held", 2)
+	count("queued", 1) // added by hand
+	if !cancelled || !l.removed {
+		t.Fatal("still running")
+	}
+	list("3") // a check that was under way
+	count("held", 3)
+	if sub(t, w.St).Held != 3 {
+		t.Fatal("not counted")
+	}
+	if err := w.Resume(s.ID); err != nil {
+		t.Fatal(err)
+	}
+	count("held", 0)
+	count("queued", 4)
+}

@@ -33,6 +33,7 @@ const (
 
 type live struct {
 	cancel   context.CancelFunc
+	sub      int64 // subscription, or 0
 	platform string
 	progress float64
 	speed    string
@@ -154,11 +155,25 @@ func (w *Worker) dispatch() {
 		}
 		ctx, cancel := context.WithTimeout(w.ctx, 3*time.Hour)
 		l := &live{cancel: cancel, platform: j.Platform}
+		if j.SubscriptionID != nil {
+			l.sub = *j.SubscriptionID
+		}
 		w.running[j.ID] = l
 		w.pause(j.Platform, w.Pl.Config(j.Platform).Pause)
 		w.mu.Unlock()
-		if _, err := w.St.Exec("UPDATE jobs SET status='running',attempts=attempts+1,error='' WHERE id=?", j.ID); err != nil {
+		r, err := w.St.Exec("UPDATE jobs SET status='running',attempts=attempts+1,error='' WHERE id=? AND status='queued'", j.ID)
+		var n int64
+		if err != nil {
 			log.Printf("queue: %v", err)
+		} else {
+			n, _ = r.RowsAffected()
+		}
+		if n == 0 { // removed or held since it was listed
+			cancel()
+			w.mu.Lock()
+			delete(w.running, j.ID)
+			w.mu.Unlock()
+			continue
 		}
 		j.Attempts++
 		w.wg.Add(1)
@@ -197,7 +212,7 @@ func (w *Worker) finish(j *store.Job, l *live, mediaID int64, err error) {
 	removed := l.removed
 	w.pause(j.Platform, w.Pl.Config(j.Platform).Pause)
 	w.mu.Unlock()
-	if removed {
+	if removed && err != nil {
 		return
 	}
 	switch {
@@ -224,9 +239,9 @@ func (w *Worker) finish(j *store.Job, l *live, mediaID int64, err error) {
 		}
 		log.Printf("job %d (%s) failed, retry %t", j.ID, j.URL, retry)
 		if retry {
-			_, err = w.St.Exec("UPDATE jobs SET status='queued',next_attempt=?,error=? WHERE id=?", store.Now()+wait, err.Error(), j.ID)
+			_, err = w.St.Exec("UPDATE jobs SET status='queued',next_attempt=?,error=? WHERE id=? AND status='running'", store.Now()+wait, err.Error(), j.ID)
 		} else {
-			_, err = w.St.Exec("UPDATE jobs SET status='failed',finished_at=?,error=? WHERE id=?", store.Now(), err.Error(), j.ID)
+			_, err = w.St.Exec("UPDATE jobs SET status='failed',finished_at=?,error=? WHERE id=? AND status='running'", store.Now(), err.Error(), j.ID)
 		}
 	}
 	if err != nil {
@@ -243,6 +258,36 @@ func (w *Worker) Live(jobs []*store.Job) {
 			j.Progress, j.Speed = l.progress, l.speed
 		}
 	}
+}
+
+// Hold stops a subscription: its downloads leave the queue, running ones are
+// cancelled. Resume brings them back.
+func (w *Worker) Hold(sub int64) error {
+	err := w.St.Tx(func(tx *sql.Tx) error {
+		_, e1 := tx.Exec("UPDATE subscriptions SET enabled=0 WHERE id=?", sub)
+		_, e2 := tx.Exec("UPDATE jobs SET status='held' WHERE subscription_id=? AND status IN('queued','running')", sub)
+		return errors.Join(e1, e2)
+	})
+	if err != nil {
+		return err
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, l := range w.running {
+		if l.sub == sub {
+			l.removed = true
+			l.cancel()
+		}
+	}
+	return nil
+}
+
+func (w *Worker) Resume(sub int64) error {
+	return w.St.Tx(func(tx *sql.Tx) error {
+		_, e1 := tx.Exec("UPDATE subscriptions SET enabled=1 WHERE id=?", sub)
+		_, e2 := tx.Exec("UPDATE jobs SET status='queued',attempts=0,next_attempt=0,error='' WHERE subscription_id=? AND status='held'", sub)
+		return errors.Join(e1, e2)
+	})
 }
 
 // Remove cancels a job if it runs and deletes it.
@@ -584,6 +629,14 @@ func (w *Worker) enqueue(s *store.Subscription, list *platform.Listing, partial 
 	}
 	err = w.St.Tx(func(tx *sql.Tx) error {
 		added = 0
+		status := "queued"
+		var on bool
+		if err := tx.QueryRow("SELECT enabled FROM subscriptions WHERE id=?", s.ID).Scan(&on); err != nil {
+			return err
+		}
+		if !on { // stopped while its posts were being listed
+			status = "held"
+		}
 		for _, tab := range list.Tabs {
 			for n, e := range tab {
 				if e.Upcoming {
@@ -606,12 +659,12 @@ func (w *Worker) enqueue(s *store.Subscription, list *platform.Listing, partial 
 				if (s.SkipMembers && e.Members) || (title != nil && !title.MatchString(e.Title)) {
 					continue
 				}
-				r, err = tx.Exec(`INSERT INTO jobs(user_id,subscription_id,platform,url,title,mode,quality,codec,audio_format,created_at,priority)
-					SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?12
+				r, err = tx.Exec(`INSERT INTO jobs(user_id,subscription_id,platform,url,title,mode,quality,codec,audio_format,created_at,priority,status)
+					SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?12,?13
 					WHERE NOT EXISTS(SELECT 1 FROM media WHERE user_id=?1 AND platform=?3 AND ext_id=?11 AND mode=?6)
 					  AND NOT EXISTS(SELECT 1 FROM deleted WHERE user_id=?1 AND platform=?3 AND ext_id=?11)
 					  AND NOT EXISTS(SELECT 1 FROM jobs WHERE user_id=?1 AND url=?4 AND mode=?6 AND status IN('queued','running'))`,
-					s.UserID, s.ID, s.Platform, e.URL, e.Title, s.Mode, s.Quality, s.Codec, s.AudioFormat, store.Now(), e.ID, s.Initialized)
+					s.UserID, s.ID, s.Platform, e.URL, e.Title, s.Mode, s.Quality, s.Codec, s.AudioFormat, store.Now(), e.ID, s.Initialized, status)
 				if err != nil {
 					return err
 				}

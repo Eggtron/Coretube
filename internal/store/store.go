@@ -229,6 +229,7 @@ type Subscription struct {
 	// Filled by listings only.
 	MediaCount int  `json:"media_count"`
 	HasAvatar  bool `json:"has_avatar"`
+	Held       int  `json:"held"` // downloads waiting for it to go on
 	Checking   bool `json:"checking"`
 }
 
@@ -236,7 +237,8 @@ const subCols = `s.id,s.user_id,s.creator_id,s.platform,s.kind,s.url,s.name,s.en
  s.mode,s.quality,s.codec,s.audio_format,s.title_regex,s.skip_members,s.backfill,s.initialized,s.created_at,
  s.last_checked,s.next_check,s.last_error,s.fail_count,
  (SELECT count(*) FROM media m WHERE m.subscription_id=s.id AND m.snap_at IS NULL),
- coalesce((SELECT avatar_at>0 FROM creators c WHERE c.id=s.creator_id),0)`
+ coalesce((SELECT avatar_at>0 FROM creators c WHERE c.id=s.creator_id),0),
+ (SELECT count(*) FROM jobs j WHERE j.subscription_id=s.id AND j.status='held')`
 
 // Subscriptions returns the rows matching a trusted WHERE clause over alias s.
 func (s *Store) Subscriptions(where string, args ...any) ([]*Subscription, error) {
@@ -251,7 +253,7 @@ func (s *Store) Subscriptions(where string, args ...any) ([]*Subscription, error
 		var tabs string
 		if err := rows.Scan(&x.ID, &x.UserID, &x.CreatorID, &x.Platform, &x.Kind, &x.URL, &x.Name, &x.Enabled, &x.IntervalMin, &tabs,
 			&x.Mode, &x.Quality, &x.Codec, &x.AudioFormat, &x.TitleRegex, &x.SkipMembers, &x.Backfill, &x.Initialized, &x.CreatedAt,
-			&x.LastChecked, &x.NextCheck, &x.LastError, &x.FailCount, &x.MediaCount, &x.HasAvatar); err != nil {
+			&x.LastChecked, &x.NextCheck, &x.LastError, &x.FailCount, &x.MediaCount, &x.HasAvatar, &x.Held); err != nil {
 			return nil, err
 		}
 		x.Tabs = SplitList(tabs)
@@ -272,7 +274,7 @@ type Job struct {
 	URL            string `json:"url"`
 	Title          string `json:"title"`
 	Options
-	Status      string `json:"status"` // queued | running | done | failed
+	Status      string `json:"status"` // queued | running | done | failed | held
 	Attempts    int    `json:"attempts"`
 	NextAttempt int64  `json:"next_attempt"`
 	Error       string `json:"error"`

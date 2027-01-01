@@ -50,14 +50,14 @@ export interface Tab { id: string; name: string }
 export interface Subscription extends Options {
   id: number; creator_id: number | null; platform: Platform; kind: string; url: string; name: string; enabled: boolean
   interval_min: number; tabs: string[]; title_regex: string; skip_members: boolean; backfill: number; initialized: boolean
-  last_checked: number; next_check: number; last_error: string; fail_count: number; media_count: number; has_avatar: boolean; checking: boolean
+  last_checked: number; next_check: number; last_error: string; fail_count: number; media_count: number; has_avatar: boolean; held: number; checking: boolean
 }
 export interface Job extends Options {
   id: number; subscription_id: number | null; platform: Platform; url: string; title: string; status: 'queued' | 'running' | 'done' | 'failed'
   attempts: number; next_attempt: number; error: string; media_id: number | null; finished_at: number; progress: number; speed: string
 }
 export interface JobStats {
-  failed: number; done: number; size: number
+  failed: number; held: number; done: number; size: number
   queues: { platform: Platform; running: number; waiting: number; later: number; paused: number; eta: number }[]
 }
 export interface Album { id: number; name: string; count: number; covers: number[] }

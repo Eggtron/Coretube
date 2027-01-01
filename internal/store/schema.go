@@ -184,4 +184,7 @@ CREATE INDEX album_items_media ON album_items(media_id);
 	ALTER TABLE media ADD COLUMN clarity REAL NOT NULL DEFAULT 0`,
 	// Set on the sharper version of a snapshot, which stands beside the original.
 	`ALTER TABLE media_files ADD COLUMN ai INTEGER NOT NULL DEFAULT 0`,
+	// Downloads of a stopped subscription are held, outside of the queue.
+	`UPDATE jobs SET status='held' WHERE status='queued' AND subscription_id IN (SELECT id FROM subscriptions WHERE enabled=0);
+	CREATE INDEX jobs_held ON jobs(subscription_id) WHERE status='held'`,
 }

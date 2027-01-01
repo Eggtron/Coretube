@@ -465,6 +465,7 @@ func (s *Server) jobStats(w http.ResponseWriter, r *http.Request, u *User) (any,
 	now := store.Now()
 	var out struct {
 		Failed int           `json:"failed"`
+		Held   int           `json:"held"` // by stopped subscriptions
 		Done   int           `json:"done"` // in the last 24 hours
 		Size   int64         `json:"size"`
 		Queues []*queueStats `json:"queues"`
@@ -473,6 +474,9 @@ func (s *Server) jobStats(w http.ResponseWriter, r *http.Request, u *User) (any,
 	// Counted from the media, as the list of finished jobs can be cleared.
 	const loaded = "FROM media WHERE user_id=? AND downloaded_at>? AND snap_at IS NULL AND ext_id NOT LIKE 'upload\\_%' ESCAPE '\\'"
 	if err := s.St.QueryRow("SELECT count(*),coalesce(sum(size),0) "+loaded, u.ID, now-24*3600).Scan(&out.Done, &out.Size); err != nil {
+		return nil, err
+	}
+	if err := s.St.QueryRow("SELECT count(*) FROM jobs WHERE user_id=? AND status='held'", u.ID).Scan(&out.Held); err != nil {
 		return nil, err
 	}
 	type pace struct{ n, since int64 }
@@ -494,7 +498,7 @@ func (s *Server) jobStats(w http.ResponseWriter, r *http.Request, u *User) (any,
 		return nil, err
 	}
 	q, err := s.St.Query(`SELECT platform,sum(status='running'),sum(status='queued'),sum(status='queued' AND next_attempt>?),sum(status='failed')
-		FROM jobs WHERE user_id=? AND status<>'done' GROUP BY platform ORDER BY 3 DESC,platform`, now, u.ID)
+		FROM jobs WHERE user_id=? AND status NOT IN('done','held') GROUP BY platform ORDER BY 3 DESC,platform`, now, u.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -701,11 +705,21 @@ func (s *Server) updateSub(w http.ResponseWriter, r *http.Request, u *User) (any
 	}
 	// A newly chosen tab starts fresh: what it holds now counts as known.
 	fresh := tabs != strings.Join(old.Tabs, ",")
-	_, err = s.St.Exec(`UPDATE subscriptions SET name=?,enabled=?,interval_min=?,tabs=?,mode=?,quality=?,codec=?,audio_format=?,title_regex=?,skip_members=?,
+	_, err = s.St.Exec(`UPDATE subscriptions SET name=?,interval_min=?,tabs=?,mode=?,quality=?,codec=?,audio_format=?,title_regex=?,skip_members=?,
 		next_check=?,initialized=CASE WHEN ? THEN 0 ELSE initialized END,backfill=CASE WHEN ? THEN 0 ELSE backfill END WHERE id=? AND user_id=?`,
-		in.Name, in.Enabled, in.IntervalMin, tabs, in.Mode, in.Quality, in.Codec, in.AudioFormat, in.TitleRegex, in.SkipMembers,
+		in.Name, in.IntervalMin, tabs, in.Mode, in.Quality, in.Codec, in.AudioFormat, in.TitleRegex, in.SkipMembers,
 		next, fresh, fresh, old.ID, u.ID)
-	return nil, err
+	if err == nil && in.Enabled != old.Enabled {
+		if in.Enabled {
+			err = s.Wk.Resume(old.ID)
+		} else {
+			err = s.Wk.Hold(old.ID)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.userSub(u, old.ID)
 }
 
 func (s *Server) deleteSub(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
@@ -713,17 +727,8 @@ func (s *Server) deleteSub(w http.ResponseWriter, r *http.Request, u *User) (any
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.St.Exec("UPDATE subscriptions SET enabled=0 WHERE id=?", sub.ID); err != nil {
+	if err := s.Wk.Hold(sub.ID); err != nil {
 		return nil, err
-	}
-	jobs, err := s.St.Jobs("subscription_id=? AND status IN('queued','running')", sub.ID)
-	if err != nil {
-		return nil, err
-	}
-	for _, j := range jobs {
-		if err := s.Wk.Remove(u.ID, j.ID); err != nil {
-			return nil, err
-		}
 	}
 	if r.URL.Query().Has("media") {
 		rows, err := s.St.Query("SELECT id FROM media WHERE subscription_id=?", sub.ID)
@@ -744,7 +749,17 @@ func (s *Server) deleteSub(w http.ResponseWriter, r *http.Request, u *User) (any
 			return nil, err
 		}
 	}
-	_, err = s.St.Exec("DELETE FROM subscriptions WHERE id=?", sub.ID)
+	return nil, s.St.Tx(func(tx *sql.Tx) error {
+		_, e1 := tx.Exec("DELETE FROM jobs WHERE subscription_id=? AND status='held'", sub.ID)
+		_, e2 := tx.Exec("DELETE FROM subscriptions WHERE id=?", sub.ID)
+		return errors.Join(e1, e2)
+	})
+}
+
+// dropHeld forgets the downloads a stopped subscription still holds. Their
+// posts count as known, so only a full sync brings them back.
+func (s *Server) dropHeld(w http.ResponseWriter, r *http.Request, u *User) (any, error) {
+	_, err := s.St.Exec("DELETE FROM jobs WHERE subscription_id=? AND user_id=? AND status='held'", pathID(r), u.ID)
 	return nil, err
 }
 
@@ -754,6 +769,9 @@ func (s *Server) syncSub(w http.ResponseWriter, r *http.Request, u *User) (any, 
 	sub, err := s.userSub(u, pathID(r))
 	if err != nil {
 		return nil, err
+	}
+	if !sub.Enabled {
+		return nil, bad("Das Abo ist gestoppt, bitte erst fortsetzen")
 	}
 	if s.Wk.Checking(sub.ID) {
 		return nil, bad("Das Abo wird gerade geprüft, bitte gleich noch einmal versuchen")
@@ -786,7 +804,7 @@ func (s *Server) checkSubs(w http.ResponseWriter, r *http.Request, u *User) (any
 		want[id] = true
 	}
 	for _, x := range subs {
-		if want[x.ID] || (len(in.IDs) == 0 && x.Enabled) {
+		if x.Enabled && (want[x.ID] || len(in.IDs) == 0) {
 			s.Wk.Check(x.ID)
 		}
 	}

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { del, get, post, put, type Subscription, type Tab } from '../lib/api'
-  import { app, attempt, feeds, refreshStatus } from '../lib/app.svelte'
-  import { ago, interval, media, platformName } from '../lib/format'
+  import { app, attempt, feeds, refreshStatus, toast } from '../lib/app.svelte'
+  import { ago, count, interval, media, platformName } from '../lib/format'
   import Avatar from '../components/Avatar.svelte'
   import TopActions from '../components/TopActions.svelte'
   import Sheet from '../components/Sheet.svelte'
@@ -42,9 +42,20 @@
   }
   const update = (s: Subscription) => attempt(() => put('/subscriptions/' + s.id, s))
 
-  async function toggle(s: Subscription) {
-    s.enabled = !s.enabled
-    if (!(await update(s))) s.enabled = !s.enabled
+  const held = (n: number) => `${count(n)} ${n === 1 ? 'Download' : 'Downloads'}`
+  async function toggle(s: Subscription, enabled = !s.enabled) {
+    // From the list as it is stored: an open form may hold unsaved changes.
+    const stored = subs.find((x) => x.id === s.id) ?? s
+    const before = stored.held
+    const r = await attempt(() => put<Subscription>('/subscriptions/' + s.id, { ...stored, enabled }))
+    if (r) toast(enabled ? (before ? `Fortgesetzt, ${held(before)} wieder in der Warteschlange` : 'Fortgesetzt') : r.held ? `Gestoppt, ${held(r.held)} aus der Warteschlange genommen` : 'Gestoppt')
+    edit = null
+    await load()
+    refreshStatus()
+  }
+  async function discard(s: Subscription) {
+    if (!confirm(`${held(s.held)} verwerfen? Nach dem Fortsetzen lädt das Abo dann nur noch neue Beiträge.`)) return
+    if (await attempt(() => del(`/subscriptions/${s.id}/held`).then(() => true), 'Verworfen')) { edit = null; load() }
   }
   async function save(e: Event) {
     e.preventDefault()
@@ -63,9 +74,10 @@
     load()
   }
   async function setAll(enabled: boolean) {
-    await attempt(async () => { for (const s of subs.filter((s) => picked.includes(s.id))) await put('/subscriptions/' + s.id, { ...s, enabled }) }, enabled ? 'Fortgesetzt' : 'Pausiert')
+    await attempt(async () => { for (const s of subs.filter((s) => picked.includes(s.id))) await put('/subscriptions/' + s.id, { ...s, enabled }) }, enabled ? 'Fortgesetzt' : 'Gestoppt')
     selecting = false; picked = []
     load()
+    refreshStatus()
   }
   const pick = (id: number) => (picked = picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id])
 </script>
@@ -85,7 +97,7 @@
       <div class="chips">
         <button class="chip" onclick={() => (picked = picked.length === shown.length ? [] : shown.map((s) => s.id))}>Alle</button>
         <button class="chip" disabled={!picked.length} onclick={() => setAll(true)}>Fortsetzen</button>
-        <button class="chip" disabled={!picked.length} onclick={() => setAll(false)}>Pausieren</button>
+        <button class="chip" disabled={!picked.length} onclick={() => setAll(false)}>Stoppen</button>
         <button class="chip bad" disabled={!picked.length} onclick={() => remove(picked)}>Beenden</button>
       </div>
     {/if}
@@ -102,13 +114,13 @@
                 <b class="cut" style="display:block">{s.name}</b>
                 <span class="small muted cut" style="display:block">{platformName[s.platform]} · {interval(s.interval_min)}</span>
                 <span class="small muted" style="display:block">
-                  {#if s.checking}Wird geprüft …{:else if !s.enabled}Pausiert{:else if s.last_error}<span class="bad"><Alert size={13} style="vertical-align:-2px;display:inline" /> {s.last_error.split('\n')[0]}</span>{:else if s.last_checked}{ago(s.last_checked)}, wieder {ago(s.next_check)}{:else}Wartet{/if}
+                  {#if s.checking}Wird geprüft …{:else if !s.enabled}Gestoppt{s.held ? ` · ${held(s.held)} angehalten` : ''}{:else if s.last_error}<span class="bad"><Alert size={13} style="vertical-align:-2px;display:inline" /> {s.last_error.split('\n')[0]}</span>{:else if s.last_checked}{ago(s.last_checked)}, wieder {ago(s.next_check)}{:else}Wartet{/if}
                 </span>
               </span>
             </button>
             {#if !selecting}
-              <button class="icon" onclick={() => check([s.id])} disabled={s.checking} aria-label="{s.name} jetzt prüfen"><Refresh size={18} class={s.checking ? 'spin' : ''} /></button>
-              <input type="checkbox" class="switch" checked={s.enabled} onchange={() => toggle(s)} aria-label="{s.name} aktiv" />
+              <button class="icon" onclick={() => check([s.id])} disabled={s.checking || !s.enabled} aria-label="{s.name} jetzt prüfen"><Refresh size={18} class={s.checking ? 'spin' : ''} /></button>
+              <input type="checkbox" class="switch" checked={s.enabled} onchange={(e) => { const on = e.currentTarget.checked; e.currentTarget.checked = s.enabled; toggle(s, on) }} aria-label="{s.name} aktiv" />
             {/if}
           </div>
         {/each}
@@ -140,7 +152,9 @@
         <a class="btn grow" href={s.url} target="_blank" rel="noreferrer">Original</a>
       </div>
       <button type="button" class="btn wide" onclick={() => { adding = s; edit = null }}>Eigene Fotos und Videos hinzufügen</button>
-      <button type="button" class="btn wide" onclick={() => sync(s)}>Alle Beiträge nachladen</button>
+      {#if s.held}<div class="row"><span class="grow small">{held(s.held)} angehalten</span><button type="button" class="btn small" onclick={() => discard(s)}>Verwerfen</button></div>{/if}
+      <button type="button" class="btn wide" onclick={() => toggle(s)}>{s.enabled ? 'Abo stoppen' : 'Abo fortsetzen'}</button>
+      <button type="button" class="btn wide" disabled={!s.enabled} onclick={() => sync(s)}>Alle Beiträge nachladen</button>
       <button type="button" class="btn danger wide" onclick={() => remove([s.id])}>Abo beenden</button>
     </form>
   </Sheet>

@@ -74,6 +74,7 @@
         </div>
       {/if}
     {/if}
+    {#if stats?.held}<p class="small muted" style="margin:0">{count(stats.held)} {stats.held === 1 ? 'Download ist' : 'Downloads sind'} angehalten, weil das <a href="/subs">Abo gestoppt</a> ist.</p>{/if}
     {#if running.length}<h2>Läuft gerade</h2><div class="list">{#each running as j (j.id)}{@render row(j)}{/each}</div>{/if}
     {#if queued.length}
       <h2>Als Nächstes</h2>
